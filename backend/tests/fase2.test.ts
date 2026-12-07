@@ -382,6 +382,7 @@ describe('diseño desde una solicitud', () => {
     // Queda lista para que Marketing registre la respuesta del solicitante
     const cierre = await sesiones.coord.post(`/api/tickets/${ticket}/acciones/validar`).send({ resultado: 'conforme', canal: 'presencial' });
     expect(cierre.body.estado).toBe('cerrado');
+    expect((await sesiones.coord.get(`/api/tickets/${ticket}`)).body.historial.at(-1).motivo).toBe('Respuesta del solicitante en persona');
   });
 
   it('si el único trabajo se descarta, la solicitud no se entrega sola', async () => {

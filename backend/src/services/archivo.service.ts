@@ -9,6 +9,7 @@ import * as A from '../models/archivo.model.js';
 import * as T from '../models/trabajo.model.js';
 import * as Ticket from '../models/ticket.model.js';
 import { obtenerParametro } from '../models/parametro.model.js';
+import * as Evento from '../models/eventoSeguridad.model.js';
 import * as Trabajos from './trabajo.service.js';
 import * as Tickets from './ticket.service.js';
 import { ErrorApp, invalido, noEncontrado, prohibido } from '../utils/errores.js';
@@ -382,6 +383,10 @@ export async function abrir(u: Usuario, uuid: string, modo: 'ver' | 'descargar' 
   // Solo se muestra dentro del navegador lo que no puede ejecutar nada; lo demás se descarga
   const adjunto = modo === 'descargar' || claseDe(a.extension) === 'otro';
   if (adjunto && !u.permisos.includes('archivo.descargar_original')) throw prohibido('No tiene permiso para descargar archivos originales.');
+  // Queda anotado quién se llevó un original (RNF-04); verlo en pantalla no cuenta como descarga
+  if (adjunto) {
+    await Evento.registrar(bd(), { tipo: 'descarga_archivo', usuarioId: u.id, ip: u.ip, detalle: { archivo: a.uuid, nombre: a.nombre_original } });
+  }
   return {
     ruta: rutaAbsoluta(raiz, a.ruta_relativa),
     mime: adjunto && claseDe(a.extension) === 'otro' ? 'application/octet-stream' : mimeDe(a.extension),

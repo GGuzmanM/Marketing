@@ -161,6 +161,9 @@ describe('subir el entregable de una etapa', () => {
     const baja = await sesiones.disena.get(`/api/archivos/${uuid}`).query({ descargar: 1 });
     expect(baja.headers['content-disposition']).toContain('attachment');
     expect((await request(app).get(`/api/archivos/${uuid}`)).status).toBe(401);
+    // Solo la descarga del original queda en la auditoría; verlo en pantalla o un intento rechazado, no
+    const ev = await sesiones.control.get('/api/auditoria/eventos?tipo=descarga_archivo');
+    expect(ev.body.registros).toHaveLength(1);
   });
 
   it('rechaza programas, archivos vacíos, demasiado grandes y a quien no participa', async () => {

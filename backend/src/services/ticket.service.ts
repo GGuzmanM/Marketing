@@ -333,7 +333,9 @@ async function calcularCambios(c: Consulta, t: Ticket.TicketDetalle, accion: Acc
       if (!d.resultado) throw invalido('Indique el resultado de la validación.');
       if (!d.canal) throw invalido('Indique por qué medio dio su respuesta el solicitante.');
       const comentario = d.resultado === 'conforme' ? texto(d.motivo) : exigir(d.motivo, 'Escriba las observaciones del solicitante.');
-      const motivo = [`Respuesta del solicitante por ${CANALES[d.canal]}`, comentario].filter(Boolean).join(': ');
+      // "por WhatsApp", "por llamada", pero "en persona" y "en una reunión"
+      const medio = d.canal === 'presencial' ? 'en persona' : d.canal === 'reunion' ? 'en una reunión' : `por ${CANALES[d.canal]}`;
+      const motivo = [`Respuesta del solicitante ${medio}`, comentario].filter(Boolean).join(': ');
       return d.resultado === 'no_conforme'
         ? { cambios: { estado: 'en_produccion' }, motivo: `No conforme. ${motivo}` }
         : { cambios: { estado: 'cerrado', resultado_cierre: d.resultado, cerrado_en: 'now' }, motivo };
