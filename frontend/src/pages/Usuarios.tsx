@@ -4,6 +4,7 @@ import { api, ErrorApi, type Catalogos } from '../services/api';
 import { verFechaHora } from '../services/formato';
 import { Avatar, Campo, Esqueleto } from '../components/Campo';
 import { Icono } from '../components/Icono';
+import { Cabecera, Resumen, contar } from '../components/Cabecera';
 
 export interface Rol { codigo: string; nombre: string; descripcion: string | null; permisos: string[] }
 interface PersonaFila {
@@ -35,19 +36,18 @@ export function Usuarios() {
     setParams(p => { if (texto.trim()) p.set('q', texto.trim()); else p.delete('q'); return p; });
   };
   const nombreRol = (c: string) => datos?.roles.find(r => r.codigo === c)?.nombre ?? c;
+  const conCuenta = (datos?.personas ?? []).filter(p => p.usuario).length;
+  const bloqueadas = (datos?.personas ?? []).filter(p => p.bloqueado).length;
+  const claveTemporal = (datos?.personas ?? []).filter(p => p.activo && p.usuario && p.cuenta_activa && p.debe_cambiar_contrasena).length;
 
   return (
     <div className="pagina">
-      <div className="titulo-seccion">
-        <div>
-          <h1>Usuarios</h1>
-          <p className="tenue" style={{ margin: 0 }}>Personas, cuentas de acceso y roles.</p>
-        </div>
-        <div className="botonera">
-          <Link to="/delegaciones" className="boton boton-secundario"><Icono nombre="delegaciones" />Delegaciones</Link>
-          <button className="boton" onClick={() => setCreando(!creando)}>{creando ? 'Cerrar' : <><Icono nombre="mas" />Nueva persona</>}</button>
-        </div>
-      </div>
+      <Cabecera icono="usuarios" titulo="Usuarios" acciones={<>
+        <Link to="/delegaciones" className="boton boton-secundario"><Icono nombre="delegaciones" />Delegaciones</Link>
+        <button className="boton" onClick={() => setCreando(!creando)}>{creando ? 'Cerrar' : <><Icono nombre="mas" />Nueva persona</>}</button>
+      </>}>
+        Personas, cuentas de acceso y roles.
+      </Cabecera>
 
       {creando && datos && <NuevaPersona roles={datos.roles} alCrear={() => setRecarga(n => n + 1)} />}
 
@@ -65,6 +65,14 @@ export function Usuarios() {
 
       {error && <p className="aviso aviso-error">{error}</p>}
       {!datos && !error && <div className="tarjeta"><Esqueleto lineas={5} /></div>}
+      {!!datos?.personas.length && (
+        <Resumen partes={[
+          contar(datos.personas.length, 'persona', 'personas'),
+          `${conCuenta} con cuenta`,
+          bloqueadas > 0 && contar(bloqueadas, 'bloqueada', 'bloqueadas'),
+          claveTemporal > 0 && `${claveTemporal} con clave temporal`,
+        ]} />
+      )}
       {datos && (
         <div className="tabla-envoltura">
           <table className="tabla">
@@ -75,13 +83,13 @@ export function Usuarios() {
                   <td>
                     <span className="celda-persona">
                       <Avatar nombre={`${p.nombres} ${p.apellidos}`} />
-                      <span><Link to={`/usuarios/${p.id}`} onClick={e => e.stopPropagation()}><strong>{p.nombres} {p.apellidos}</strong></Link>{p.cargo && <div className="tenue">{p.cargo}</div>}</span>
+                      <span><Link to={`/usuarios/${p.id}`} onClick={e => e.stopPropagation()}><strong>{p.nombres} {p.apellidos}</strong></Link><div className="celda-nota">{p.cargo ?? p.correo ?? 'Sin cargo registrado'}</div></span>
                     </span>
                   </td>
                   <td>{p.area ?? '—'}</td>
                   <td className="codigo">{p.usuario ?? <span className="tenue">sin cuenta</span>}</td>
                   <td><div className="chips">{p.roles.map(r => <span key={r} className="chip">{nombreRol(r)}</span>)}</div></td>
-                  <td className="tenue">{verFechaHora(p.ultimo_acceso_en)}</td>
+                  <td className="tenue sin-corte">{p.ultimo_acceso_en ? verFechaHora(p.ultimo_acceso_en) : p.usuario ? 'Nunca ingresó' : '—'}</td>
                   <td>
                     {!p.activo ? <span className="chip chip-gris">Inactiva</span>
                       : p.bloqueado ? <span className="chip chip-rojo">Bloqueada</span>

@@ -61,16 +61,19 @@ export function UsuarioDetalle() {
   return (
     <div className="pagina">
       <Link to="/usuarios" className="volver"><Icono nombre="atras" tamano={16} />Usuarios</Link>
-      <div className="titulo-seccion">
-        <div className="celda-persona">
-          <Avatar nombre={`${p.nombres} ${p.apellidos}`} />
-          <div>
-            <h1>{p.nombres} {p.apellidos}</h1>
-            <p className="tenue" style={{ margin: 0 }}>{p.cargo ?? (p.usuario ? `Usuario: ${p.usuario}` : 'Sin cuenta de acceso')}</p>
+      <header className="cabecera cabecera-persona">
+        <Avatar nombre={`${p.nombres} ${p.apellidos}`} grande />
+        <div className="cabecera-texto">
+          <h1>{p.nombres} {p.apellidos}</h1>
+          <p>{p.cargo ?? 'Sin cargo registrado'}</p>
+          <div className="chips" style={{ marginTop: '.45rem' }}>
+            {p.usuario ? <span className="chip chip-gris"><Icono nombre="usuario" tamano={13} />{p.usuario}</span> : <span className="chip chip-gris">Sin cuenta de acceso</span>}
+            {!p.activo ? <span className="chip chip-gris">Inactiva</span>
+              : bloqueado ? <span className="chip chip-rojo">Bloqueada</span>
+                : p.usuario ? <span className="estado estado-cerrado">Activa</span> : null}
           </div>
         </div>
-        {!p.activo && <span className="chip chip-gris">Inactiva</span>}
-      </div>
+      </header>
       {error && <p className="aviso aviso-error">{error}</p>}
       {secreto && <SecretoUnaVez valor={secreto} />}
 

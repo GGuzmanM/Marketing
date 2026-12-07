@@ -4,6 +4,7 @@ import { verFechaHora } from '../services/formato';
 import { verTamano } from '../services/subidas';
 import { Esqueleto } from '../components/Campo';
 import { Icono } from '../components/Icono';
+import { Cabecera } from '../components/Cabecera';
 import { CopiarRuta } from '../components/Archivos';
 
 /** Nombre del equipo de la NAS dentro de una ruta de red (\\servidor\carpeta). */
@@ -36,15 +37,13 @@ export function Almacenamiento() {
 
   return (
     <div className="pagina entrar">
-      <div className="titulo-seccion">
-        <div>
-          <h1>Archivos en la NAS</h1>
-          <p className="tenue" style={{ margin: 0 }}>Dónde guarda el sistema lo que el equipo sube y si puede escribir ahí.</p>
-        </div>
+      <Cabecera icono="disco" titulo="Archivos en la NAS" acciones={
         <button type="button" className="boton boton-secundario" onClick={() => probar(true)} disabled={probando}>
           <Icono nombre="disco" tamano={17} />{probando ? 'Probando…' : 'Probar ahora'}
         </button>
-      </div>
+      }>
+        Dónde guarda el sistema lo que el equipo sube y si puede escribir ahí.
+      </Cabecera>
 
       {error && <p className="aviso aviso-error">{error}</p>}
       {!estado && !error && <div className="tarjeta"><Esqueleto lineas={4} /></div>}

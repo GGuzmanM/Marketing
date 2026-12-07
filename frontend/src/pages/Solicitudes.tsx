@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, type TicketResumen } from '../services/api';
 import { ESTADOS, PRIORIDADES, verFecha, verFechaHora } from '../services/formato';
-import { Avatar, Esqueleto, EstadoEtiqueta, Vacio } from '../components/Campo';
+import { Avatar, Esqueleto, EstadoEtiqueta, Plazo, Vacio } from '../components/Campo';
+import { Cabecera, Resumen, contar } from '../components/Cabecera';
 import { Icono } from '../components/Icono';
 import { useSesion } from '../services/sesion';
 
@@ -24,6 +25,8 @@ const COLUMNAS = [
   { titulo: 'En producción', tono: 'violeta', estados: ['en_produccion'] },
   { titulo: 'Por validar', tono: 'turquesa', estados: ['por_validar'] },
 ];
+
+const CERRADOS = ['cerrado', 'rechazado', 'duplicado', 'cancelado'];
 
 const hoy = () => new Date().toLocaleDateString('en-CA');
 const fechaClave = (t: TicketResumen) => (t.plazo_acordado ?? t.fecha_deseada)?.slice(0, 10) ?? null;
@@ -67,18 +70,19 @@ export function Solicitudes() {
     cambiar('vista', v);
   };
 
+  const abiertas = (tickets ?? []).filter(t => !CERRADOS.includes(t.estado));
+  const urgentes = abiertas.filter(t => t.prioridad === 'urgente').length;
+  const atrasadas = abiertas.filter(t => { const f = fechaClave(t); return !!f && f < hoy(); }).length;
+  const sinAsignar = abiertas.filter(t => !t.asignado).length;
+
   return (
     <div className="pagina">
-      <div className="titulo-seccion">
-        <div>
-          <h1>Solicitudes</h1>
-          <p className="tenue" style={{ margin: 0 }}>Lo que las áreas piden a Marketing, de la recepción al cierre.</p>
-        </div>
-        <div className="botonera">
-          <Link to="/solicitar" target="_blank" className="boton boton-secundario"><Icono nombre="externo" />Formulario público</Link>
-          {puede('ticket.registrar') && <Link to="/solicitudes/registrar" className="boton"><Icono nombre="mas" />Registrar pedido</Link>}
-        </div>
-      </div>
+      <Cabecera icono="solicitudes" titulo="Solicitudes" acciones={<>
+        <Link to="/solicitar" target="_blank" className="boton boton-secundario"><Icono nombre="externo" />Formulario público</Link>
+        {puede('ticket.registrar') && <Link to="/solicitudes/registrar" className="boton"><Icono nombre="mas" />Registrar pedido</Link>}
+      </>}>
+        Lo que las áreas piden a Marketing, de la recepción al cierre.
+      </Cabecera>
 
       <div className="herramientas">
         <div className="botonera">
@@ -106,6 +110,14 @@ export function Solicitudes() {
 
       {error && <p className="aviso aviso-error">{error}</p>}
       {tickets === null && !error && <div className="tarjeta"><Esqueleto lineas={5} /></div>}
+      {!!tickets?.length && (
+        <Resumen partes={[
+          contar(tickets.length, vista === 'tablero' ? 'solicitud abierta' : 'solicitud', vista === 'tablero' ? 'solicitudes abiertas' : 'solicitudes'),
+          urgentes > 0 && contar(urgentes, 'urgente', 'urgentes'),
+          atrasadas > 0 && contar(atrasadas, 'atrasada', 'atrasadas'),
+          sinAsignar > 0 && `${sinAsignar} sin responsable`,
+        ]} />
+      )}
 
       {tickets && vista === 'tablero' && (
         <div className="tablero entrar">
@@ -132,16 +144,18 @@ export function Solicitudes() {
         <div className="tabla-envoltura entrar">
           <table className="tabla">
             <thead>
-              <tr><th>Código</th><th>Título</th><th>Área</th><th>Prioridad</th><th>Para</th><th>Responsable</th><th>Estado</th><th>Recibida</th></tr>
+              <tr><th>Código</th><th>Solicitud</th><th>Prioridad</th><th>Para cuándo</th><th>Responsable</th><th>Estado</th><th>Recibida</th></tr>
             </thead>
             <tbody>
               {tickets.map(t => (
                 <tr key={t.id} className="fila-clic" onClick={() => navegar(`/solicitudes/${t.codigo}`)}>
                   <td><Link className="codigo" to={`/solicitudes/${t.codigo}`} onClick={e => e.stopPropagation()}>{t.codigo}</Link></td>
-                  <td>{t.titulo}</td>
-                  <td>{t.area}{t.sede ? ` · ${t.sede}` : ''}</td>
+                  <td>
+                    <div className="celda-titulo">{t.titulo}</div>
+                    <div className="celda-nota">{t.area}{t.sede ? ` · ${t.sede}` : ''}</div>
+                  </td>
                   <td><Prioridad valor={t.prioridad} siempre /></td>
-                  <td className="sin-corte">{verFecha(fechaClave(t))}</td>
+                  <td><Plazo fecha={fechaClave(t)} texto={verFecha(fechaClave(t))} cerrado={CERRADOS.includes(t.estado)} /></td>
                   <td>{t.asignado ? <span className="celda-persona"><Avatar nombre={t.asignado} chico />{t.asignado}</span> : <span className="tenue">Sin asignar</span>}</td>
                   <td><EstadoEtiqueta estado={t.estado} texto={ESTADOS[t.estado] ?? t.estado} /></td>
                   <td className="tenue sin-corte">{verFechaHora(t.creado_en)}</td>

@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, type TrabajoResumen } from '../services/api';
 import { ESTADOS_TRABAJO, ESTADOS_VERSION, hoyISO, verFecha, verFechaHora } from '../services/formato';
-import { Equipo, Esqueleto, EstadoEtiqueta, Vacio, nombresEquipo } from '../components/Campo';
+import { Equipo, Esqueleto, EstadoEtiqueta, Plazo, Vacio, nombresEquipo } from '../components/Campo';
+import { Cabecera, Resumen, contar } from '../components/Cabecera';
 import { Icono } from '../components/Icono';
 import { useSesion } from '../services/sesion';
 import { Prioridad } from './Solicitudes';
 
 const ABIERTOS = 'pendiente,en_curso,en_revision,por_corregir';
+const ESTADOS_ABIERTOS = ABIERTOS.split(',');
+const TERMINADOS = ['aprobado', 'publicado', 'entregado'];
 
 const FILTROS = [
   { clave: 'abiertos', texto: 'Abiertos', estados: ABIERTOS },
@@ -74,18 +77,19 @@ export function Trabajos() {
     cambiar('vista', v);
   };
 
+  const abiertos = (trabajos ?? []).filter(t => ESTADOS_ABIERTOS.includes(t.estado));
+  const urgentes = abiertos.filter(t => t.prioridad === 'urgente').length;
+  const atrasados = abiertos.filter(t => !!t.fecha_compromiso && t.fecha_compromiso.slice(0, 10) < hoyISO()).length;
+  const enRevision = abiertos.filter(t => t.estado === 'en_revision').length;
+
   return (
     <div className="pagina">
-      <div className="titulo-seccion">
-        <div>
-          <h1>Trabajos</h1>
-          <p className="tenue" style={{ margin: 0 }}>Las piezas en producción, etapa por etapa, hasta publicarlas o entregarlas.</p>
-        </div>
-        <div className="botonera">
-          <Link to="/flujos" className="boton boton-secundario"><Icono nombre="lista" />Flujos</Link>
-          {puede('trabajo.crear') && <Link to="/trabajos/nuevo" className="boton"><Icono nombre="mas" />Nuevo trabajo</Link>}
-        </div>
-      </div>
+      <Cabecera icono="trabajos" titulo="Trabajos" acciones={<>
+        <Link to="/flujos" className="boton boton-secundario"><Icono nombre="flujo" />Flujos</Link>
+        {puede('trabajo.crear') && <Link to="/trabajos/nuevo" className="boton"><Icono nombre="mas" />Nuevo trabajo</Link>}
+      </>}>
+        Las piezas en producción, etapa por etapa, hasta publicarlas o entregarlas.
+      </Cabecera>
 
       <div className="herramientas">
         <div className="botonera">
@@ -147,6 +151,14 @@ export function Trabajos() {
       )}
 
       {vista !== 'guiones' && trabajos === null && !error && <div className="tarjeta"><Esqueleto lineas={5} /></div>}
+      {vista !== 'guiones' && !!trabajos?.length && (
+        <Resumen partes={[
+          contar(trabajos.length, vista === 'tablero' ? 'trabajo abierto' : 'trabajo', vista === 'tablero' ? 'trabajos abiertos' : 'trabajos'),
+          enRevision > 0 && `${enRevision} en revisión`,
+          urgentes > 0 && contar(urgentes, 'urgente', 'urgentes'),
+          atrasados > 0 && contar(atrasados, 'atrasado', 'atrasados'),
+        ]} />
+      )}
 
       {trabajos && vista === 'tablero' && (
         <div className="tablero entrar">
@@ -173,17 +185,29 @@ export function Trabajos() {
         <div className="tabla-envoltura entrar">
           <table className="tabla">
             <thead>
-              <tr><th>Código</th><th>Título</th><th>Flujo</th><th>Etapa</th><th>Equipo</th><th>Compromiso</th><th>Estado</th></tr>
+              <tr><th>Código</th><th>Trabajo</th><th>Etapa</th><th>Equipo</th><th>Compromiso</th><th>Estado</th></tr>
             </thead>
             <tbody>
               {trabajos.map(t => (
                 <tr key={t.id} className="fila-clic" onClick={() => navegar(`/trabajos/${t.codigo}`)}>
                   <td><Link className="codigo" to={`/trabajos/${t.codigo}`} onClick={e => e.stopPropagation()}>{t.codigo}</Link></td>
-                  <td>{t.titulo} <Prioridad valor={t.prioridad} /></td>
-                  <td>{t.plantilla}{t.tipo_pieza ? ` · ${t.tipo_pieza}` : ''}</td>
-                  <td className="sin-corte">{t.etapa_actual ? `${t.etapa_actual} (${t.etapa_orden}/${t.etapas_total})` : '—'}</td>
+                  <td>
+                    <div className="celda-titulo">{t.titulo} <Prioridad valor={t.prioridad} /></div>
+                    <div className="celda-nota">{t.plantilla}{t.tipo_pieza ? ` · ${t.tipo_pieza}` : ''}{t.ticket_codigo ? ` · ${t.ticket_codigo}` : ''}</div>
+                  </td>
+                  <td>
+                    {t.etapa_actual && t.etapa_orden && t.etapas_total ? (
+                      <div className="celda-etapa">
+                        <span className="sin-corte">{t.etapa_actual}</span>
+                        <span className="avance" title={`Etapa ${t.etapa_orden} de ${t.etapas_total}`}>
+                          <span className="avance-barra"><span style={{ width: `${TERMINADOS.includes(t.estado) ? 100 : Math.round(((t.etapa_orden - 1) / t.etapas_total) * 100)}%` }} /></span>
+                          <span>{t.etapa_orden}/{t.etapas_total}</span>
+                        </span>
+                      </div>
+                    ) : <span className="tenue">—</span>}
+                  </td>
                   <td><span className="celda-persona"><Equipo nombres={[t.responsable, ...t.equipo]} />{t.equipo.length ? nombresEquipo(t.responsable, t.equipo) : t.responsable}</span></td>
-                  <td className="sin-corte">{verFecha(t.fecha_compromiso)}</td>
+                  <td><Plazo fecha={t.fecha_compromiso} texto={verFecha(t.fecha_compromiso)} cerrado={!ESTADOS_ABIERTOS.includes(t.estado)} /></td>
                   <td><EstadoEtiqueta estado={`t-${t.estado}`} texto={ESTADOS_TRABAJO[t.estado] ?? t.estado} /></td>
                 </tr>
               ))}

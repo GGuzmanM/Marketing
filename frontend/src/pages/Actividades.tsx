@@ -5,6 +5,7 @@ import { hoyISO, verFecha } from '../services/formato';
 import { useSesion } from '../services/sesion';
 import { Avatar, Campo, Equipo, Esqueleto } from '../components/Campo';
 import { Icono } from '../components/Icono';
+import { Cabecera } from '../components/Cabecera';
 import { useAvisos } from '../components/Avisos';
 import { useDialogo } from '../components/Dialogo';
 
@@ -66,17 +67,13 @@ export function Actividades() {
 
   return (
     <div className="pagina">
-      <div className="titulo-seccion">
-        <div>
-          <h1>Actividades</h1>
-          <p className="tenue" style={{ margin: 0 }}>Grabaciones, reuniones, eventos y apoyos: lo que está programado y las horas de lo que ya se hizo.</p>
-        </div>
-        {datos?.puedeRegistrar && !abierta && (
-          <button type="button" className="boton" onClick={() => setAbierta({ actividad: null, fecha: esEstaSemana ? hoy : semana })}>
-            <Icono nombre="mas" />Registrar actividad
-          </button>
-        )}
-      </div>
+      <Cabecera icono="calendario" titulo="Actividades" acciones={datos?.puedeRegistrar && !abierta && (
+        <button type="button" className="boton" onClick={() => setAbierta({ actividad: null, fecha: esEstaSemana ? hoy : semana })}>
+          <Icono nombre="mas" />Registrar actividad
+        </button>
+      )}>
+        Grabaciones, reuniones, eventos y apoyos: lo que está programado y las horas de lo que ya se hizo.
+      </Cabecera>
 
       {abierta && (
         <Formulario key={abierta.actividad?.id ?? `nueva-${abierta.fecha}`} actividad={abierta.actividad} fecha={abierta.fecha} opciones={opciones}

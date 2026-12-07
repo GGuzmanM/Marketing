@@ -263,14 +263,21 @@ describe('administración de usuarios', () => {
 
 describe('catálogos', () => {
   it('TI crea y desactiva; el equipo solo agrega lugares', async () => {
+    const resumen = async () => (await sesiones.admin.get('/api/catalogos/admin')).body.catalogos
+      .find((c: { clave: string }) => c.clave === 'sede') as { total: number; activos: number; editable: boolean };
+    const antes = await resumen();
+    expect(antes.editable).toBe(true);
+    expect(antes.total).toBeGreaterThan(0);
     const sede = await sesiones.admin.post('/api/catalogos/admin/sede').send({ codigo: 'nueva_sede', nombre: 'Sede nueva', tipo: 'atencion' });
     expect(sede.status).toBe(201);
+    expect(await resumen()).toMatchObject({ total: antes.total + 1, activos: antes.activos + 1 });
     expect((await sesiones.admin.post('/api/catalogos/admin/sede').send({ codigo: 'X Y', nombre: 'Mala', tipo: 'atencion' })).status).toBe(400);
     expect((await sesiones.admin.post('/api/catalogos/admin/sede').send({ codigo: 'OTRA', nombre: 'Otra', tipo: 'castillo' })).status).toBe(400);
     expect((await sesiones.disena.post('/api/catalogos/admin/sede').send({ codigo: 'SEDE2', nombre: 'Sede 2', tipo: 'taller' })).status).toBe(403);
     expect((await sesiones.disena.post('/api/catalogos/admin/lugar').send({ nombre: 'Parque Kennedy', distrito: 'Miraflores' })).status).toBe(201);
     expect((await sesiones.disena.put(`/api/catalogos/admin/sede/${sede.body.id}`).send({ activo: false })).status).toBe(403);
     expect((await sesiones.admin.put(`/api/catalogos/admin/sede/${sede.body.id}`).send({ activo: false })).status).toBe(200);
+    expect(await resumen()).toMatchObject({ total: antes.total + 1, activos: antes.activos });
     const publicas = (await request(app).get('/api/publico/catalogos')).body.sedes;
     expect(publicas.some((s: { codigo: string }) => s.codigo === 'NUEVA_SEDE')).toBe(false);
     expect((await sesiones.admin.get('/api/catalogos/admin/tabla_inventada')).status).toBe(404);

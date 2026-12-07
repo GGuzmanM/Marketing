@@ -17,9 +17,15 @@ function puedeEditar(e: Editor, clave: string) {
   return e.permisos.includes('catalogo.gestionar') || (ABIERTOS_AL_EQUIPO.has(clave) && e.permisos.includes('trabajo.crear'));
 }
 
-/** Lista de catálogos y la definición de sus campos (para armar las pantallas). */
-export function definiciones(e: Editor) {
-  return Object.values(Cat.CATALOGOS).map(d => ({ ...d, tabla: undefined, editable: puedeEditar(e, d.clave) }));
+/** Lista de catálogos, la definición de sus campos (para armar las pantallas) y cuántos registros tiene cada uno. */
+export async function definiciones(e: Editor) {
+  const db = bd();
+  const lista = [];
+  // Uno por uno: la base local trabaja con una sola conexión
+  for (const d of Object.values(Cat.CATALOGOS)) {
+    lista.push({ ...d, tabla: undefined, editable: puedeEditar(e, d.clave), ...(await Cat.contar(db, d)) });
+  }
+  return lista;
 }
 
 export async function listar(clave: string, soloActivos: boolean) {

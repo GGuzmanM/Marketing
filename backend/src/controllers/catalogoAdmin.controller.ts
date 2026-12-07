@@ -8,8 +8,8 @@ const cuerpo = z.record(z.string(), z.unknown());
 
 const editor = (req: Request): Cat.Editor => ({ id: req.usuario!.id, permisos: req.usuario!.permisos, ip: req.ip ?? null });
 
-export function definiciones(req: Request, res: Response) {
-  res.json({ catalogos: Cat.definiciones(editor(req)) });
+export async function definiciones(req: Request, res: Response) {
+  res.json({ catalogos: await Cat.definiciones(editor(req)) });
 }
 
 export async function listar(req: Request, res: Response) {

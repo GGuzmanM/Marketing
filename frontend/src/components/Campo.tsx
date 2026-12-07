@@ -72,6 +72,32 @@ export function Numero({ valor }: { valor: number | undefined }) {
   return <>{valor === undefined ? '–' : visto}</>;
 }
 
+/** Días entre hoy y una fecha (negativo = ya pasó). */
+const diasHasta = (fecha: string) => {
+  const hoy = new Date(`${new Date().toLocaleDateString('en-CA')}T12:00:00`);
+  return Math.round((new Date(`${fecha.slice(0, 10)}T12:00:00`).getTime() - hoy.getTime()) / 86_400_000);
+};
+
+/**
+ * Fecha de compromiso con una pista de cuánto falta: "hoy", "mañana", "en 3 días", "atrasada 2 días".
+ * Si lo que se muestra ya terminó (cerrado), solo va la fecha.
+ */
+export function Plazo({ fecha, texto, cerrado }: { fecha: string | null; texto: string; cerrado?: boolean }) {
+  if (!fecha) return <span className="tenue">Sin fecha</span>;
+  const dias = diasHasta(fecha);
+  const pista = cerrado ? null
+    : dias < 0 ? { tono: 'rojo', texto: `Atrasada ${-dias} ${dias === -1 ? 'día' : 'días'}` }
+      : dias === 0 ? { tono: 'ambar', texto: 'Vence hoy' }
+        : dias === 1 ? { tono: 'ambar', texto: 'Vence mañana' }
+          : dias <= 7 ? { tono: 'gris', texto: `En ${dias} días` } : null;
+  return (
+    <span className="plazo">
+      <span className="sin-corte">{texto}</span>
+      {pista && <span className={`plazo-pista plazo-${pista.tono}`}>{pista.texto}</span>}
+    </span>
+  );
+}
+
 /** Mensaje amable cuando no hay nada que mostrar. */
 export function Vacio({ titulo, children, icono, alDia, personaje }: {
   titulo: string; children?: ReactNode; icono?: ReactNode; alDia?: boolean; personaje?: NombrePersonaje;

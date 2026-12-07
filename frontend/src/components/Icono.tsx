@@ -41,6 +41,15 @@ const TRAZOS = {
   carpeta: <path d="M3.5 7.5v10a1.5 1.5 0 0 0 1.5 1.5h14a1.5 1.5 0 0 0 1.5-1.5V9.5A1.5 1.5 0 0 0 19 8h-7l-2-2.5H5A1.5 1.5 0 0 0 3.5 7z" />,
   disco: <><rect x="3.5" y="5" width="17" height="6" rx="1.5" /><rect x="3.5" y="13" width="17" height="6" rx="1.5" /><path d="M7 8h.01M7 16h.01" /></>,
   editar: <><path d="M5 19l1-4L16.5 4.5l3 3L9 18z" /><path d="M5 19h14" /></>,
+  abajo: <path d="M6 9l6 6 6-6" />,
+  flecha: <path d="M5 12h14M13 6l6 6-6 6" />,
+  flujo: <><circle cx="6" cy="6" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="M6 8.5V14a4 4 0 0 0 4 4h5.5" /></>,
+  organigrama: <><rect x="9" y="3.5" width="6" height="4.5" rx="1" /><rect x="3.5" y="16" width="6" height="4.5" rx="1" /><rect x="14.5" y="16" width="6" height="4.5" rx="1" /><path d="M12 8v4M6.5 16v-4h11v4" /></>,
+  edificio: <><path d="M5 21V5.5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1V21" /><path d="M15 10h3a1 1 0 0 1 1 1v10M3 21h18M8.5 8.5h3M8.5 12h3M8.5 15.5h3" /></>,
+  pin: <><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z" /><circle cx="12" cy="10" r="2.3" /></>,
+  megafono: <><path d="M4 10v4h3l8 4V6l-8 4z" /><path d="M18 9.5a3.5 3.5 0 0 1 0 5M8 14.5l1 4.5" /></>,
+  caja: <><path d="M4 8l8-4 8 4v8l-8 4-8-4z" /><path d="M4 8l8 4 8-4M12 12v8" /></>,
+  candado: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>,
 } satisfies Record<string, ReactNode>;
 
 export type NombreIcono = keyof typeof TRAZOS;

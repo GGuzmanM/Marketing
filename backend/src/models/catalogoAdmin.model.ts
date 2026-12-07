@@ -108,6 +108,14 @@ export async function listar(c: Consulta, d: DefinicionCatalogo, soloActivos: bo
   return rows;
 }
 
+/** Cuántos registros tiene el catálogo y cuántos están activos (para el resumen de la pantalla). */
+export async function contar(c: Consulta, d: DefinicionCatalogo) {
+  const { rows } = await c.query<{ total: number; activos: number }>(
+    `select count(*)::int as total, (count(*) filter (where activo))::int as activos from ${d.tabla}`,
+  );
+  return rows[0];
+}
+
 export async function buscar(c: Consulta, d: DefinicionCatalogo, id: number) {
   const { rows } = await c.query<Record<string, unknown>>(`select ${columnas(d)} from ${d.tabla} where id = $1`, [id]);
   return rows[0] ?? null;

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, type Catalogos } from '../services/api';
 import { useSesion } from '../services/sesion';
 import { verFecha } from '../services/formato';
-import { Campo, Esqueleto, Vacio } from '../components/Campo';
+import { Avatar, Campo, Esqueleto, Vacio } from '../components/Campo';
+import { Cabecera, Resumen, contar } from '../components/Cabecera';
 import { Icono } from '../components/Icono';
 import { useAvisos } from '../components/Avisos';
 import { useDialogo } from '../components/Dialogo';
@@ -71,12 +72,14 @@ export function Delegaciones() {
 
   return (
     <div className="pagina">
-      <h1>Delegaciones</h1>
-      <p className="tenue">Mientras esté vigente, la persona delegada puede aprobar o rechazar en su lugar. Queda registrado “por delegación de…”.</p>
+      <Cabecera icono="delegaciones" titulo="Delegaciones">
+        Mientras esté vigente, la persona delegada puede aprobar o rechazar en su lugar. Queda registrado “por delegación de…”.
+      </Cabecera>
       {error && <p className="aviso aviso-error">{error}</p>}
 
       <form className="tarjeta" onSubmit={enviar}>
         <h2>Nueva delegación</h2>
+        <p className="tenue" style={{ marginTop: '-.5rem' }}>Útil para vacaciones o viajes: las aprobaciones no se quedan esperando.</p>
         <div className="fila">
           {esAdmin && (
             <Campo etiqueta="Quién delega" obligatorio>
@@ -114,17 +117,35 @@ export function Delegaciones() {
         <div className="tarjeta"><Vacio titulo="No hay delegaciones" icono={<Icono nombre="delegaciones" tamano={40} />}>Cuando alguien delegue sus aprobaciones aparecerá aquí.</Vacio></div>
       )}
       {!!lista?.length && (
+        <Resumen partes={[
+          contar(lista.length, 'delegación', 'delegaciones'),
+          contar(lista.filter(d => d.activo && d.vigente).length, 'vigente hoy', 'vigentes hoy'),
+        ]} />
+      )}
+      {!!lista?.length && (
         <div className="tabla-envoltura">
           <table className="tabla">
-            <thead><tr><th>Delega</th><th>Aprueba en su lugar</th><th>Alcance</th><th>Vigencia</th><th>Estado</th><th></th></tr></thead>
+            <thead><tr><th>Quién delega y a quién</th><th>Alcance</th><th>Vigencia</th><th>Estado</th><th></th></tr></thead>
             <tbody>
               {lista.map(d => (
                 <tr key={d.id} className={d.activo ? '' : 'fila-inactiva'}>
-                  <td>{d.titular}</td>
-                  <td>{d.delegado}</td>
-                  <td>{ALCANCES[d.alcance]}</td>
-                  <td>{verFecha(d.vigente_desde)} → {d.vigente_hasta ? verFecha(d.vigente_hasta) : 'sin fin'}{d.motivo && <div className="tenue">{d.motivo}</div>}</td>
-                  <td>{!d.activo ? 'Anulada' : d.vigente ? 'Vigente' : 'Programada o vencida'}</td>
+                  <td>
+                    <span className="delegacion">
+                      <span className="celda-persona"><Avatar nombre={d.titular} chico />{d.titular}</span>
+                      <Icono nombre="flecha" tamano={16} />
+                      <span className="celda-persona"><Avatar nombre={d.delegado} chico />{d.delegado}</span>
+                    </span>
+                  </td>
+                  <td><span className="chip chip-gris">{ALCANCES[d.alcance]}</span></td>
+                  <td>
+                    <span className="sin-corte">{verFecha(d.vigente_desde)} → {d.vigente_hasta ? verFecha(d.vigente_hasta) : 'sin fecha de fin'}</span>
+                    {d.motivo && <div className="celda-nota">{d.motivo}</div>}
+                  </td>
+                  <td>
+                    {!d.activo ? <span className="chip chip-gris">Anulada</span>
+                      : d.vigente ? <span className="estado estado-cerrado">Vigente</span>
+                        : <span className="chip chip-ambar">Programada o vencida</span>}
+                  </td>
                   <td>{d.activo && (esAdmin || d.titular_persona_id === usuario?.persona_id) && (
                     <button className="boton-texto" onClick={() => anular(d.id)}>Anular</button>
                   )}</td>

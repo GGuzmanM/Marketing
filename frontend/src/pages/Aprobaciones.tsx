@@ -4,6 +4,7 @@ import { api, mensajeDe, type PendienteDecision } from '../services/api';
 import { verFecha, verFechaHora } from '../services/formato';
 import { Esqueleto, Vacio } from '../components/Campo';
 import { Icono } from '../components/Icono';
+import { Cabecera } from '../components/Cabecera';
 import { useAvisos } from '../components/Avisos';
 import { useDialogo } from '../components/Dialogo';
 import { ListaArchivos } from '../components/Archivos';
@@ -50,12 +51,7 @@ export function Aprobaciones() {
 
   return (
     <div className="pagina">
-      <div className="titulo-seccion">
-        <div>
-          <h1>Por aprobar</h1>
-          <p className="tenue" style={{ margin: 0 }}>Guiones y piezas que esperan una decisión.</p>
-        </div>
-      </div>
+      <Cabecera icono="aprobar" titulo="Por aprobar">Guiones y piezas que esperan una decisión.</Cabecera>
 
       {error && <p className="aviso aviso-error">{error}</p>}
       {pendientes === null && !error && <div className="tarjeta"><Esqueleto lineas={5} /></div>}
