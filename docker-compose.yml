@@ -1,0 +1,41 @@
+# Instalación en el equipo servidor de la empresa.
+# Requiere un archivo .env (ver .env.example) con POSTGRES_PASSWORD y COOKIE_SEGURA=true.
+#   docker compose up -d --build
+#   docker compose exec app node backend/dist/scripts/instalar_bd.js
+services:
+  bd:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-mkt_sistema}
+      POSTGRES_USER: ${POSTGRES_USER:-mkt_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Falta POSTGRES_PASSWORD en .env}
+    volumes:
+      - datos_bd:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      retries: 5
+    # La base no se publica fuera del servidor (RNF-02)
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      bd:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PUERTO: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-mkt_app}:${POSTGRES_PASSWORD}@bd:5432/${POSTGRES_DB:-mkt_sistema}
+      COOKIE_SEGURA: ${COOKIE_SEGURA:-true}
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+      RED_INTERNA: ${RED_INTERNA:-}
+    ports:
+      - "3000:3000"
+    # La NAS se montará aquí cuando se implemente el módulo de archivos:
+    # volumes:
+    #   - /mnt/nas_mktg:/nas
+
+volumes:
+  datos_bd:

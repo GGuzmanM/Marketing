@@ -1,0 +1,10 @@
+node_modules/
+dist/
+datos_locales/
+coverage/
+*.log
+
+# Configuración con claves: nunca se sube
+.env
+.env.*
+!.env.example

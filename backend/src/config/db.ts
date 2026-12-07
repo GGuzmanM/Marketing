@@ -1,0 +1,111 @@
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import pg from 'pg';
+import { env } from './env.js';
+
+/** Lo mínimo que necesitan los modelos para leer y escribir. */
+export interface Consulta {
+  query<T = any>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
+  /** Varias sentencias sin parámetros (instalación y migraciones). */
+  exec(sql: string): Promise<void>;
+}
+
+export interface BaseDatos extends Consulta {
+  readonly tipo: 'postgres' | 'local';
+  transaccion<T>(fn: (c: Consulta) => Promise<T>): Promise<T>;
+  cerrar(): Promise<void>;
+}
+
+// Tipos de PostgreSQL que se devuelven como número o texto simple
+const INT8 = 20, NUMERIC = 1700, DATE = 1082;
+
+async function conectarPostgres(url: string): Promise<BaseDatos> {
+  pg.types.setTypeParser(INT8, v => Number(v));
+  pg.types.setTypeParser(NUMERIC, v => Number(v));
+  pg.types.setTypeParser(DATE, v => v);
+  const pool = new pg.Pool({ connectionString: url, max: 10 });
+  await pool.query('select 1');
+  return {
+    tipo: 'postgres',
+    query: (sql, params) => pool.query(sql, params as any[]) as any,
+    exec: async sql => { await pool.query(sql); },
+    async transaccion(fn) {
+      const cliente = await pool.connect();
+      try {
+        await cliente.query('begin');
+        const r = await fn({
+          query: (sql, params) => cliente.query(sql, params as any[]) as any,
+          exec: async sql => { await cliente.query(sql); },
+        });
+        await cliente.query('commit');
+        return r;
+      } catch (e) {
+        await cliente.query('rollback');
+        throw e;
+      } finally {
+        cliente.release();
+      }
+    },
+    cerrar: () => pool.end(),
+  };
+}
+
+async function conectarLocal(dir: string): Promise<BaseDatos> {
+  const { PGlite, types } = await import('@electric-sql/pglite');
+  if (!dir.includes('://')) mkdirSync(path.dirname(dir), { recursive: true });
+  const db = new PGlite(dir, {
+    parsers: {
+      [types.INT8]: (v: string) => Number(v),
+      [types.NUMERIC]: (v: string) => Number(v),
+      [types.DATE]: (v: string) => v,
+    },
+  });
+  await db.waitReady;
+  return {
+    tipo: 'local',
+    query: (sql, params) => db.query(sql, params as any[]) as any,
+    exec: async sql => { await db.exec(sql); },
+    transaccion: fn => db.transaction(tx => fn({
+      query: (sql, params) => tx.query(sql, params as any[]) as any,
+      exec: async sql => { await tx.exec(sql); },
+    })),
+    cerrar: () => db.close(),
+  };
+}
+
+let instancia: BaseDatos | null = null;
+
+export async function iniciarBD(): Promise<BaseDatos> {
+  if (!instancia) {
+    instancia = env.databaseUrl ? await conectarPostgres(env.databaseUrl) : await conectarLocal(env.dbLocalDir);
+  }
+  return instancia;
+}
+
+export function bd(): BaseDatos {
+  if (!instancia) throw new Error('La base de datos no está iniciada (llamar a iniciarBD).');
+  return instancia;
+}
+
+export async function cerrarBD() {
+  if (instancia) await instancia.cerrar();
+  instancia = null;
+}
+
+/** Quién hace la acción: lo leen los triggers de auditoría (app.usuario_id, app.ip, app.motivo). */
+export interface Contexto {
+  usuarioId?: number | null;
+  ip?: string | null;
+  motivo?: string | null;
+}
+
+/** Ejecuta en una transacción, informando a la base quién hace el cambio. */
+export function conContexto<T>(ctx: Contexto, fn: (c: Consulta) => Promise<T>): Promise<T> {
+  return bd().transaccion(async c => {
+    await c.query(
+      `select set_config('app.usuario_id', $1, true), set_config('app.ip', $2, true), set_config('app.motivo', $3, true)`,
+      [ctx.usuarioId ? String(ctx.usuarioId) : '', ctx.ip ?? '', ctx.motivo ?? ''],
+    );
+    return fn(c);
+  });
+}

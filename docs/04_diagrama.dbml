@@ -1,0 +1,1120 @@
+// Pegar en https://dbdiagram.io para ver el diagrama (solo tablas y relaciones)
+// Generado desde 01_esquema.sql
+
+Table "aud"."evento_seguridad" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "usuario_id" "bigint" [note: 'Usuario (si se identificó)']
+  "usuario_intentado" "text" [note: 'Usuario escrito en un intento fallido']
+  "tipo" "text" [not null, note: 'Tipo de evento']
+  "ip" "inet" [note: 'IP de origen']
+  "agente" "text" [note: 'Navegador / dispositivo']
+  "detalle" "jsonb" [not null, note: 'Datos adicionales']
+  "ocurrido_en" "timestamp with time zone" [not null, note: 'Cuándo']
+  Note: 'Eventos de seguridad: ingresos, fallos, bloqueos, cambios de rol, descargas. Solo inserción'
+}
+
+Table "aud"."registro_cambio" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "esquema" "text" [not null, note: 'Esquema de la tabla']
+  "tabla" "text" [not null, note: 'Tabla']
+  "registro_id" "text" [note: 'Id del registro afectado (texto)']
+  "operacion" "character(1)" [not null, note: 'I = alta, U = cambio, D = baja']
+  "datos_antes" "jsonb" [note: 'Fila antes del cambio (sin columnas secretas)']
+  "datos_despues" "jsonb" [note: 'Fila después del cambio (sin columnas secretas)']
+  "campos_cambiados" "text[]" [note: 'Columnas que cambiaron (solo U)']
+  "usuario_id" "bigint" [note: 'Usuario de la app (app.usuario_id)']
+  "ip" "inet" [note: 'IP del cliente (app.ip)']
+  "transaccion_id" "bigint" [not null, note: 'Transacción: agrupa cambios hechos en una sola acción']
+  "ocurrido_en" "timestamp with time zone" [not null, note: 'Cuándo']
+  Note: 'Bitácora automática de cada INSERT/UPDATE/DELETE: antes, después, quién y desde dónde. Solo inserción'
+}
+
+Table "cat"."area" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "codigo" "text" [unique, not null, note: 'Código corto único, ej. MKT_DIS']
+  "nombre" "text" [not null, note: 'Nombre visible']
+  "area_padre_id" "bigint" [note: 'Área contenedora (Diseño -> Marketing)']
+  "es_marketing" "boolean" [not null, note: 'true si es Marketing o una de sus subáreas (atiende trabajos)']
+  "activo" "boolean" [not null, note: 'false = ya no se ofrece en formularios; se conserva para el historial']
+  "orden" "smallint" [not null, note: 'Orden en listas']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Áreas de la empresa. Marketing tiene subáreas (Diseño gráfico, Producción audiovisual)'
+}
+
+Table "cat"."canal" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "codigo" "text" [unique, not null, note: 'Código único']
+  "nombre" "text" [not null, note: 'Nombre visible']
+  "tipo" "text" [not null, note: 'red_social | web | mensajeria | impreso | pantalla | otro']
+  "activo" "boolean" [not null, note: 'false = no se ofrece']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Dónde se publica o entrega: TikTok, Instagram, Facebook, web, impreso, pantallas de sede'
+}
+
+Table "cat"."lugar" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "nombre" "text" [not null, note: 'Nombre del lugar']
+  "direccion" "text" [note: 'Dirección']
+  "distrito" "text" [note: 'Distrito']
+  "sede_id" "bigint" [note: 'Si el lugar está dentro de una sede']
+  "activo" "boolean" [not null, note: 'false = no se sugiere en formularios']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Lugares de grabación o eventos fuera de las sedes. Cualquiera del equipo los agrega'
+}
+
+Table "cat"."motivo" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "tipo" "text" [not null, note: 'correccion | rechazo | descarte']
+  "nombre" "text" [not null, note: 'Motivo']
+  "activo" "boolean" [not null, note: 'false = no se ofrece']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Motivos estándar de corrección, rechazo y descarte (para reportes). Siempre se puede añadir detalle libre'
+}
+
+Table "cat"."sede" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "codigo" "text" [unique, not null, note: 'Código corto, ej. LIN']
+  "nombre" "text" [not null]
+  "tipo" "text" [not null, note: 'atencion | taller | administrativa']
+  "direccion" "text" [note: 'Dirección física']
+  "activo" "boolean" [not null, note: 'false = sede cerrada; se conserva para el historial']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Sedes de Limablue: 5 de atención, Surquillo (taller) y CEJA (administrativa)'
+}
+
+Table "cat"."tipo_actividad" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "codigo" "text" [unique, not null, note: 'Código único']
+  "nombre" "text" [not null, note: 'Nombre visible']
+  "area_id" "bigint" [note: 'Subárea a la que aplica (null = todas)']
+  "requiere_lugar" "boolean" [not null, note: 'Exige sede o lugar']
+  "color" "text" [note: 'Color en el calendario (hex)']
+  "activo" "boolean" [not null, note: 'false = no se ofrece']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Tipos de actividad con horas: reunión, evento, grabación, descarga de material, apoyo, gestión con proveedores'
+}
+
+Table "cat"."tipo_pieza" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "area_id" "bigint" [not null, note: 'Subárea que la produce (Diseño o Audiovisual)']
+  "grupo" "text" [not null, note: 'impreso | digital | presentacion | formato_area | video']
+  "codigo" "text" [unique, not null, note: 'Código único']
+  "nombre" "text" [not null, note: 'Nombre visible']
+  "extensiones_sugeridas" "text[]" [not null, note: 'Extensiones habituales del entregable, ej. {ai,pdf}. Sugerencia, no restricción']
+  "especificaciones" "jsonb" [not null, note: 'Medidas o specs técnicas, ej. {"ancho":1080,"alto":1920}']
+  "activo" "boolean" [not null, note: 'false = no se ofrece']
+  "orden" "smallint" [not null, note: 'Orden en listas']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Qué se entrega: panel, flyer, post, reel, hoja membretada, etc.'
+}
+
+Table "cat"."tipo_requerimiento" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "codigo" "text" [unique, not null, note: 'Código único']
+  "nombre" "text" [not null, note: 'Nombre visible']
+  "descripcion" "text" [note: 'Cuándo usarlo']
+  "activo" "boolean" [not null, note: 'false = no se ofrece']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Tipos de pedido a Compras/Logística: compra, ajuste de precio, traslado, movilidad, impresión, orden de servicio'
+}
+
+Table "cfg"."correlativo" {
+  "prefijo" "text" [pk, note: 'TK = ticket, TR = trabajo, RQ = requerimiento a Compras']
+  "anio" "smallint" [pk, note: 'Año del correlativo (se reinicia cada año)']
+  "ultimo" "integer" [not null, note: 'Último número entregado']
+  Note: 'Último número usado por prefijo y año para códigos legibles'
+}
+
+Table "cfg"."parametro" {
+  "clave" "text" [pk, note: 'Nombre del parámetro, ej. ticket.requiere_aprobacion']
+  "valor" "jsonb" [not null, note: 'Valor en JSON (número, texto, lista u objeto)']
+  "descripcion" "text" [not null, note: 'Qué controla el parámetro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Última modificación']
+  "actualizado_por" "bigint" [note: 'Usuario que lo modificó']
+  Note: 'Parámetros configurables del sistema (reglas que cambian sin desplegar código)'
+}
+
+Table "compras"."ajuste_precio" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "requerimiento_id" "bigint" [not null, note: 'Requerimiento']
+  "item_id" "bigint" [note: 'Artículo ajustado (null = monto total)']
+  "precio_anterior" "numeric(12,2)" [not null, note: 'Precio antes']
+  "precio_nuevo" "numeric(12,2)" [not null, note: 'Precio después']
+  "motivo" "text" [not null, note: 'Motivo del ajuste']
+  "realizado_por_persona_id" "bigint" [not null, note: 'Quien negoció el ajuste']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  Note: 'Ajustes de precio negociados (los hace Compras o Diseño); queda quién y por qué'
+}
+
+Table "compras"."requerimiento" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "codigo" "text" [unique, not null, note: 'Código, ej. RQ-2026-00007']
+  "tipo_id" "bigint" [not null, note: 'Tipo de requerimiento']
+  "titulo" "text" [not null, note: 'Resumen']
+  "descripcion" "text" [note: 'Detalle']
+  "solicitante_persona_id" "bigint" [not null, note: 'Quien pide (normalmente Diseño)']
+  "responsable_persona_id" "bigint" [note: 'Quien atiende en Compras']
+  "trabajo_id" "bigint" [note: 'Trabajo que lo origina']
+  "actividad_id" "bigint" [note: 'Evento o grabación que lo origina (movilidad, traslado)']
+  "proveedor_id" "bigint" [note: 'Proveedor']
+  "sede_origen_id" "bigint" [note: 'Origen del traslado (ej. Surquillo)']
+  "sede_destino_id" "bigint" [note: 'Destino del traslado (ej. CEJA)']
+  "lugar_id" "bigint" [note: 'Destino fuera de sedes']
+  "fecha_requerida" "date" [note: 'Para cuándo se necesita']
+  "fecha_programada" "timestamp with time zone" [note: 'Cuándo lo programó Compras (ruta, entrega)']
+  "ruta_detalle" "text" [note: 'Ruta o chofer asignado']
+  "orden_servicio" "text" [note: 'Número de orden de servicio u orden de compra']
+  "moneda" "character(3)" [not null, note: 'PEN | USD']
+  "monto_estimado" "numeric(12,2)" [note: 'Monto estimado']
+  "monto_final" "numeric(12,2)" [note: 'Monto final pagado']
+  "estado" "text" [not null, note: 'pendiente | en_gestion | programado | atendido | observado | cancelado']
+  "observacion" "text" [note: 'Observación de Compras']
+  "atendido_en" "timestamp with time zone" [note: 'Fecha de atención']
+  "confidencial" "boolean" [not null, note: 'Restringe la visibilidad']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Pedidos de Marketing a Compras/Logística (Renzo): compras, ajustes de precio, traslados desde Surquillo, choferes para eventos, impresión, OS'
+}
+
+Table "compras"."requerimiento_archivo" {
+  "requerimiento_id" "bigint" [pk, note: 'Requerimiento']
+  "archivo_id" "bigint" [pk, note: 'Archivo']
+  "tipo" "text" [not null, note: 'adjunto | cotizacion | comprobante | arte_impresion']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  Note: 'Adjuntos: cotizaciones, comprobantes, artes para impresión'
+}
+
+Table "compras"."requerimiento_item" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "requerimiento_id" "bigint" [not null, note: 'Requerimiento']
+  "descripcion" "text" [not null, note: 'Artículo']
+  "cantidad" "numeric(12,2)" [not null, note: 'Cantidad']
+  "unidad" "text" [not null, note: 'Unidad (und, m2, millar)']
+  "precio_unitario" "numeric(12,2)" [note: 'Precio unitario vigente']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Artículos de un requerimiento de compra'
+}
+
+Table "dam"."almacen" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "codigo" "text" [unique, not null, note: 'Código, ej. NAS_MKT']
+  "nombre" "text" [not null, note: 'Nombre visible']
+  "tipo" "text" [not null, note: 'nas_smb | disco_local']
+  "ruta_base" "text" [not null, note: 'Raíz, ej. \\192.168.0.100\mktg\Sistema o \\192.168.0.100\mktg\Material_bruto']
+  "activo" "boolean" [not null, note: 'Almacén donde se escriben los archivos nuevos']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Dónde se guardan físicamente los archivos. Si cambia la NAS, se agrega otro almacén sin tocar los registros'
+}
+
+Table "dam"."archivo" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "uuid" "uuid" [unique, not null, note: 'Identificador público usado en URLs de descarga/vista']
+  "almacen_id" "bigint" [not null, note: 'Almacén (NAS) donde está']
+  "ruta_relativa" "text" [not null, note: 'Ruta dentro del almacén, ej. 2026/AV/TR-2026-00042_reel-lince/5_EDICION/v2/TR-2026-00042_EDICION_v2_video.mp4']
+  "nombre_original" "text" [not null, note: 'Nombre con el que se subió']
+  "extension" "text" [not null, note: 'Extensión en minúsculas, ej. psd']
+  "mime" "text" [note: 'Tipo MIME detectado']
+  "tamano_bytes" "bigint" [not null, note: 'Tamaño']
+  "hash_sha256" "text" [note: 'Huella para detectar duplicados y verificar integridad']
+  "ancho_px" "integer" [note: 'Ancho (imágenes y video)']
+  "alto_px" "integer" [note: 'Alto (imágenes y video)']
+  "duracion_seg" "numeric(10,3)" [note: 'Duración (audio y video)']
+  "miniatura_ruta" "text" [note: 'Miniatura generada para listas']
+  "proxy_ruta" "text" [note: 'Copia liviana (ej. MP4 720p) para ver en el celular']
+  "estado" "text" [not null, note: 'subiendo | procesando | disponible | error | eliminado']
+  "metadatos" "jsonb" [not null, note: 'Metadatos técnicos extra (códec, perfil de color, páginas)']
+  "eliminado_en" "timestamp with time zone" [note: 'Borrado lógico: el archivo físico pasa a papelera en la NAS']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Registro de cada archivo guardado en la NAS. La BD guarda la ruta, nunca el binario'
+}
+
+Table "dam"."archivo_etiqueta" {
+  "archivo_id" "bigint" [pk, note: 'Archivo']
+  "etiqueta_id" "bigint" [pk, note: 'Etiqueta']
+  Note: 'Etiquetas de cada archivo'
+}
+
+Table "dam"."archivo_licencia" {
+  "archivo_id" "bigint" [pk, note: 'Archivo']
+  "licencia_id" "bigint" [pk, note: 'Licencia']
+  Note: 'Qué licencia cubre cada archivo (ej. pista musical usada en un video)'
+}
+
+Table "dam"."etiqueta" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "nombre" "text" [not null, note: 'Texto de la etiqueta']
+  "tipo" "text" [not null, note: 'libre | tema | campana | sede | producto']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  Note: 'Etiquetas para buscar archivos'
+}
+
+Table "dam"."licencia" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "nombre" "text" [not null, note: 'Nombre de la licencia']
+  "tipo" "text" [not null, note: 'musica | banco_imagenes | tipografia | software | otro']
+  "proveedor" "text" [note: 'Proveedor de la licencia']
+  "alcance" "text" [note: 'Dónde se puede usar (redes, TV, impreso)']
+  "vence_en" "date" [note: 'Fecha de vencimiento (dispara alerta)']
+  "contrato_archivo_id" "bigint" [note: 'Contrato o comprobante']
+  "notas" "text" [note: 'Notas']
+  "activo" "boolean" [not null, note: 'false = ya no vigente']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Licencias de uso (música, bancos de imágenes, tipografías) y su vencimiento'
+}
+
+Table "dir"."proveedor" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "ruc" "character(11)" [unique, note: 'RUC de 11 dígitos']
+  "razon_social" "text" [not null, note: 'Razón social']
+  "nombre_comercial" "text" [note: 'Nombre comercial']
+  "rubro" "text" [note: 'Rubro (imprenta, vinil, etc.)']
+  "telefono" "text" [note: 'Teléfono']
+  "correo" "text" [note: 'Correo']
+  "direccion" "text" [note: 'Dirección']
+  "notas" "text" [note: 'Notas (tiempos, calidad, condiciones)']
+  "activo" "boolean" [not null, note: 'false = ya no se trabaja con él']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Proveedores (imprentas, viniles, merchandising, equipos)'
+}
+
+Table "dir"."proveedor_contacto" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "proveedor_id" "bigint" [not null, note: 'Proveedor']
+  "nombre" "text" [not null, note: 'Nombre']
+  "cargo" "text" [note: 'Cargo']
+  "telefono" "text" [note: 'Teléfono']
+  "correo" "text" [note: 'Correo']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Personas de contacto de cada proveedor'
+}
+
+Table "dir"."talento" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "nombres" "text" [not null, note: 'Nombres']
+  "apellidos" "text" [not null, note: 'Apellidos']
+  "tipo" "text" [not null, note: 'actor | modelo | influencer | locutor | colaborador_interno | otro']
+  "documento_tipo" "text" [note: 'DNI | CE | PASAPORTE (dato sensible)']
+  "documento_numero" "text" [note: 'Número de documento (dato sensible, solo con permiso)']
+  "telefono" "text" [note: 'Teléfono (dato sensible)']
+  "correo" "text" [note: 'Correo']
+  "redes" "jsonb" [not null, note: 'Redes sociales, ej. {"instagram":"@x"}']
+  "autoriza_uso_imagen" "boolean" [not null, note: 'Firmó autorización de uso de imagen']
+  "autorizacion_vence_en" "date" [note: 'Vencimiento de la autorización (dispara alerta)']
+  "notas" "text" [note: 'Notas']
+  "activo" "boolean" [not null, note: 'false = ya no se convoca']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Actores, modelos, influencers. Datos personales: acceso restringido (permiso talento.ver_sensible, Ley 29733). NO registrar pacientes'
+}
+
+Table "dir"."talento_documento" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "talento_id" "bigint" [not null, note: 'Talento']
+  "archivo_id" "bigint" [not null, note: 'Archivo en la NAS']
+  "tipo" "text" [not null, note: 'autorizacion_imagen | contrato | documento_identidad | otro']
+  "vence_en" "date" [note: 'Vencimiento']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  Note: 'Documentos del talento (autorización de imagen, contrato)'
+}
+
+Table "flujo"."aprobacion" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "ticket_id" "bigint" [note: 'Ticket aprobado/rechazado (excluyente con etapa_version_id)']
+  "etapa_version_id" "bigint" [note: 'Versión revisada (excluyente con ticket_id)']
+  "plantilla_nivel_id" "bigint" [note: 'Nivel de aprobación de la plantilla que se cumple']
+  "nivel" "smallint" [not null, note: 'Número de nivel (1 revisión interna, 2 Gerencia)']
+  "decision" "text" [not null, note: 'aprobado | observado (corregir) | rechazado (rehacer)']
+  "etapa_retorno_id" "bigint" [note: 'Etapa desde la que se rehace (la elige Gerencia al rechazar)']
+  "motivo_id" "bigint" [note: 'Motivo estándar (obligatorio motivo o comentario si no se aprueba)']
+  "comentario" "text" [note: 'Indicaciones del aprobador']
+  "aprobador_persona_id" "bigint" [not null, note: 'Quién decidió (ej. Yasica), aunque no haya usado el sistema']
+  "registrado_por" "bigint" [not null, note: 'Usuario que registró la decisión en el sistema']
+  "registrado_por_tercero" "boolean" [not null, note: 'true = la decisión la registró otra persona en nombre del aprobador (se calcula solo)']
+  "canal" "text" [not null, note: 'Cómo se comunicó la decisión: sistema | whatsapp | verbal | llamada | correo | reunion']
+  "delegacion_id" "bigint" [note: 'Delegación vigente bajo la cual se aprobó']
+  "evidencia_archivo_id" "bigint" [note: 'Captura del mensaje o audio (opcional)']
+  "decidido_en" "timestamp with time zone" [not null, note: 'Cuándo se tomó la decisión (puede ser antes que el registro)']
+  "registrado_en" "timestamp with time zone" [not null, note: 'Cuándo se registró en el sistema']
+  Note: 'Decisiones de aprobación sobre tickets o versiones. Solo inserción: no se editan ni borran'
+}
+
+Table "flujo"."comentario" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "trabajo_id" "bigint" [note: 'Trabajo']
+  "ticket_id" "bigint" [note: 'Ticket']
+  "etapa_version_id" "bigint" [note: 'Versión comentada']
+  "autor_persona_id" "bigint" [note: 'Autor del equipo']
+  "autor_nombre" "text" [note: 'Autor sin cuenta (solicitante desde la página del ticket)']
+  "cuerpo" "text" [not null, note: 'Texto']
+  "respuesta_a_id" "bigint" [note: 'Comentario al que responde']
+  "marca_tiempo_seg" "numeric(10,3)" [note: 'Segundo del video comentado']
+  "marca_area" "jsonb" [note: 'Zona de la imagen comentada, ej. {"x":0.2,"y":0.4,"w":0.1,"h":0.1}']
+  "archivo_id" "bigint" [note: 'Adjunto']
+  "editado_en" "timestamp with time zone" [note: 'Última edición']
+  "eliminado_en" "timestamp with time zone" [note: 'Borrado lógico']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  Note: 'Comentarios en tickets, trabajos o versiones (con @menciones y marcas sobre la pieza)'
+}
+
+Table "flujo"."etapa_version" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "trabajo_etapa_id" "bigint" [not null, note: 'Etapa del trabajo']
+  "numero" "smallint" [not null, note: 'Número de versión']
+  "estado" "text" [not null, note: 'borrador (editable) | enviada (en revisión) | aprobada (bloqueada) | observada | rechazada | anulada']
+  "nivel_pendiente" "smallint" [note: 'Nivel de aprobación que falta (1, 2...). Null si no está en revisión']
+  "contenido" "jsonb" [note: 'Contenido del editor (guion) en formato del editor']
+  "contenido_texto" "text" [note: 'Texto plano del contenido, para búsqueda']
+  "enlace_externo" "text" [note: 'Enlace a Frame.io u otro (opcional, reemplazable mientras no esté aprobada)']
+  "notas" "text" [note: 'Notas del autor para el revisor']
+  "enviada_en" "timestamp with time zone" [note: 'Envío a revisión']
+  "enviada_por" "bigint" [note: 'Autor que la envió']
+  "cerrada_en" "timestamp with time zone" [note: 'Aprobación, observación o rechazo final']
+  "origen_aprobacion_id" "bigint" [note: 'Decisión (observación/rechazo) que obligó a crear esta versión']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Versiones (v1, v2...) del entregable de una etapa. Una corrección crea una versión nueva; la anterior se conserva'
+}
+
+Table "flujo"."etapa_version_archivo" {
+  "etapa_version_id" "bigint" [pk, note: 'Versión']
+  "archivo_id" "bigint" [pk, note: 'Archivo']
+  "es_principal" "boolean" [not null, note: 'Archivo principal (el que se previsualiza)']
+  "orden" "smallint" [not null, note: 'Orden de presentación']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  Note: 'Archivos de cada versión. Una versión aprobada ya no acepta cambios'
+}
+
+Table "flujo"."historial_estado" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "entidad" "text" [not null, note: 'ticket | trabajo | trabajo_etapa | etapa_version | requerimiento | grilla_item']
+  "entidad_id" "bigint" [not null, note: 'Id del registro']
+  "estado_anterior" "text" [note: 'Estado previo (null al crear)']
+  "estado_nuevo" "text" [not null, note: 'Estado nuevo']
+  "usuario_id" "bigint" [note: 'Quién lo cambió']
+  "motivo" "text" [note: 'Motivo (SET LOCAL app.motivo)']
+  "ocurrido_en" "timestamp with time zone" [not null, note: 'Cuándo']
+  Note: 'Línea de tiempo de cambios de estado (se llena por trigger). Base de tiempos por etapa y reporte del día'
+}
+
+Table "flujo"."mencion" {
+  "comentario_id" "bigint" [pk, note: 'Comentario']
+  "persona_id" "bigint" [pk, note: 'Persona mencionada']
+  "notificado_en" "timestamp with time zone" [note: 'Cuándo se notificó']
+  Note: '@menciones de un comentario (generan notificación)'
+}
+
+Table "flujo"."plantilla" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "codigo" "text" [unique, not null, note: 'Código único']
+  "nombre" "text" [not null, note: 'Nombre visible']
+  "area_id" "bigint" [not null, note: 'Subárea dueña del flujo']
+  "grupos_pieza" "text[]" [not null, note: 'Grupos de cat.tipo_pieza que usan este flujo por defecto (ej. {impreso}). Al elegir el tipo de pieza se sugiere el flujo']
+  "descripcion" "text" [note: 'Cuándo se usa']
+  "activo" "boolean" [not null, note: 'false = no se ofrece para trabajos nuevos']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Definición de un flujo de trabajo (ej. Pieza audiovisual, Pieza gráfica impresa)'
+}
+
+Table "flujo"."plantilla_etapa" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "plantilla_id" "bigint" [not null, note: 'Flujo']
+  "orden" "smallint" [not null, note: 'Posición en el flujo']
+  "codigo" "text" [not null, note: 'Código de la etapa, ej. GUION']
+  "nombre" "text" [not null, note: 'Nombre visible']
+  "descripcion" "text" [note: 'Qué se hace en la etapa']
+  "tipo" "text" [not null, note: 'produccion (genera versiones) | registro (fecha, horas, lugar; sin archivo obligatorio) | publicacion']
+  "requiere_archivo" "boolean" [not null, note: 'Exige al menos un archivo para enviar a revisión']
+  "permite_texto" "boolean" [not null, note: 'Muestra editor de texto (guiones)']
+  "permite_enlace" "boolean" [not null, note: 'Permite enlace externo (Frame.io, Drive)']
+  "opcional" "boolean" [not null, note: 'Se puede omitir']
+  "horas_estimadas" "numeric(6,2)" [note: 'Estimación por defecto']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Etapas de cada flujo, en orden (guion, preproducción, grabación, material, edición, publicación)'
+}
+
+Table "flujo"."plantilla_nivel" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "plantilla_etapa_id" "bigint" [not null, note: 'Etapa']
+  "nivel" "smallint" [not null, note: 'Orden del nivel (1, 2...)']
+  "nombre" "text" [not null, note: 'Ej. Revisión interna, Aprobación Gerencia, Validación del solicitante']
+  "tipo_aprobador" "text" [not null, note: 'rol (quien tenga el rol) | solicitante (quien pidió el ticket)']
+  "rol_aprobador_id" "bigint" [note: 'Rol principal que aprueba (ej. gerencia)']
+  "rol_alterno_id" "bigint" [note: 'Rol que también puede aprobar para no trabar el flujo (ej. coordinador)']
+  "permite_autoaprobacion" "boolean" [not null, note: 'true = el autor puede aprobar su propio trabajo en este nivel (revisión interna de líderes)']
+  "permite_registro_tercero" "boolean" [not null, note: 'true = el equipo puede registrar la decisión del aprobador en su nombre (con canal y evidencia)']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Niveles de aprobación de una etapa (1 = revisión interna, 2 = Gerencia). Una etapa sin niveles avanza sola'
+}
+
+Table "flujo"."trabajo" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "codigo" "text" [unique, not null, note: 'Código, ej. TR-2026-00042 (también nombra la carpeta en la NAS)']
+  "ticket_id" "bigint" [note: 'Ticket que lo originó (null si es iniciativa propia). Un ticket puede generar varios trabajos']
+  "plantilla_id" "bigint" [not null, note: 'Flujo que sigue']
+  "area_id" "bigint" [not null, note: 'Subárea responsable']
+  "tipo_pieza_id" "bigint" [note: 'Pieza que se entrega']
+  "campana_id" "bigint" [note: 'Campaña a la que pertenece']
+  "titulo" "text" [not null, note: 'Título']
+  "descripcion" "text" [note: 'Descripción / brief']
+  "datos" "jsonb" [not null, note: 'Campos propios del tipo de pieza (formulario dinámico), ej. {"medidas":"3x1 m","material":"vinil"}']
+  "responsable_persona_id" "bigint" [not null, note: 'Responsable principal']
+  "prioridad" "text" [not null, note: 'baja | normal | alta | urgente']
+  "estado" "text" [not null, note: 'pendiente | en_curso | en_revision | por_corregir | aprobado | publicado | entregado | en_pausa | descartado']
+  "fecha_inicio" "date" [note: 'Inicio real']
+  "fecha_compromiso" "date" [note: 'Fecha comprometida']
+  "cerrado_en" "timestamp with time zone" [note: 'Fecha de cierre (publicado, entregado o descartado)']
+  "usa_ia" "boolean" [not null, note: 'Se usó IA en la producción']
+  "confidencial" "boolean" [not null, note: 'true = practicantes no lo ven salvo que participen']
+  "etapa_actual_id" "bigint" [note: 'Etapa en curso (atajo para listados)']
+  "version_final_id" "bigint" [note: 'Versión aprobada final: la única publicable']
+  "descarte_motivo_id" "bigint" [note: 'Motivo de descarte']
+  "descarte_detalle" "text" [note: 'Detalle del descarte']
+  "descartado_en" "timestamp with time zone" [note: 'Fecha de descarte (el trabajo hecho se conserva y cuenta en el historial)']
+  "descartado_por" "bigint" [note: 'Usuario que lo descartó']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Un trabajo o pieza de Marketing (un reel, un panel). Recorre las etapas de su plantilla'
+}
+
+Table "flujo"."trabajo_etapa" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "trabajo_id" "bigint" [not null, note: 'Trabajo']
+  "plantilla_etapa_id" "bigint" [not null, note: 'Etapa de la plantilla de la que viene']
+  "orden" "smallint" [not null, note: 'Posición']
+  "nombre" "text" [not null, note: 'Nombre (copiado de la plantilla)']
+  "estado" "text" [not null, note: 'pendiente | en_curso | en_revision | por_corregir | aprobada | omitida | descartada. Aprobada = bloqueada']
+  "responsable_persona_id" "bigint" [note: 'Quien la ejecuta (puede ser distinto en cada etapa)']
+  "iniciado_en" "timestamp with time zone" [note: 'Inicio']
+  "terminado_en" "timestamp with time zone" [note: 'Aprobación o cierre']
+  "horas_estimadas" "numeric(6,2)" [note: 'Estimación']
+  "ciclos" "smallint" [not null, note: 'Veces que se reabrió por corrección o rehacer']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Etapas concretas de un trabajo (copiadas de la plantilla al crearlo)'
+}
+
+Table "flujo"."trabajo_participante" {
+  "trabajo_id" "bigint" [pk, note: 'Trabajo']
+  "persona_id" "bigint" [pk, note: 'Persona']
+  "rol" "text" [pk, note: 'responsable | implicado | apoyo | revisor']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  Note: 'Personas implicadas en un trabajo (además del responsable)'
+}
+
+Table "notif"."notificacion" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "persona_id" "bigint" [not null, note: 'Destinatario']
+  "tipo" "text" [not null, note: 'Tipo de aviso']
+  "titulo" "text" [not null, note: 'Título']
+  "cuerpo" "text" [note: 'Texto']
+  "enlace" "text" [note: 'Ruta dentro de la app']
+  "entidad" "text" [note: 'Entidad relacionada (trabajo, ticket...)']
+  "entidad_id" "bigint" [note: 'Id de la entidad']
+  "leida_en" "timestamp with time zone" [note: 'Lectura']
+  "enviada_push_en" "timestamp with time zone" [note: 'Envío push']
+  "enviada_correo_en" "timestamp with time zone" [note: 'Envío por correo']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  Note: 'Avisos a cada persona (campana en la app, push y correo). No se audita fila a fila'
+}
+
+Table "notif"."preferencia" {
+  "persona_id" "bigint" [pk, note: 'Persona']
+  "tipo" "text" [pk, note: 'Tipo de aviso']
+  "canal" "text" [pk, note: 'app | push | correo']
+  "activo" "boolean" [not null, note: 'Recibir o no']
+  Note: 'Qué avisos quiere recibir cada persona y por qué canal'
+}
+
+Table "notif"."suscripcion_push" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "persona_id" "bigint" [not null, note: 'Dueño']
+  "endpoint" "text" [unique, not null, note: 'Endpoint del navegador']
+  "p256dh" "text" [not null, note: 'Llave pública del dispositivo']
+  "auth_clave" "text" [not null, note: 'Secreto de autenticación del dispositivo']
+  "agente" "text" [note: 'Navegador / dispositivo']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "ultimo_ok_en" "timestamp with time zone" [note: 'Último envío exitoso']
+  Note: 'Dispositivos suscritos a notificaciones push (PWA)'
+}
+
+Table "ops"."actividad" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "tipo_actividad_id" "bigint" [not null, note: 'Tipo de actividad']
+  "titulo" "text" [not null, note: 'Título']
+  "descripcion" "text" [note: 'Detalle']
+  "trabajo_id" "bigint" [note: 'Trabajo relacionado (opcional)']
+  "trabajo_etapa_id" "bigint" [note: 'Etapa relacionada (ej. la etapa Grabación)']
+  "responsable_persona_id" "bigint" [not null, note: 'Quien la realiza / registra']
+  "fecha" "date" [not null, note: 'Fecha']
+  "hora_inicio" "time without time zone" [note: 'Hora de inicio']
+  "hora_fin" "time without time zone" [note: 'Hora de fin']
+  "duracion_min" "integer" [note: 'Duración en minutos (calculada por la app si hay horas)']
+  "sede_id" "bigint" [note: 'Sede']
+  "lugar_id" "bigint" [note: 'Lugar externo registrado']
+  "lugar_texto" "text" [note: 'Lugar escrito a mano (no se repite)']
+  "estado" "text" [not null, note: 'programada | realizada | cancelada (plan semanal de grabaciones = programadas)']
+  "datos" "jsonb" [not null, note: 'Campos propios del tipo (equipos usados, tomas, etc.)']
+  "confidencial" "boolean" [not null, note: 'Oculta a practicantes no participantes']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Actividades con fecha y horas: grabaciones, reuniones, eventos, descarga de material, apoyo. Alimenta calendario, reporte del día y carga de trabajo'
+}
+
+Table "ops"."actividad_participante" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "actividad_id" "bigint" [not null, note: 'Actividad']
+  "persona_id" "bigint" [note: 'Persona del equipo']
+  "talento_id" "bigint" [note: 'Talento']
+  "rol" "text" [note: 'Ej. cámara, sonido, actor principal']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  Note: 'Quiénes participan en la actividad (equipo o talentos)'
+}
+
+Table "pub"."campana" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "nombre" "text" [not null, note: 'Nombre de la campaña']
+  "objetivo" "text" [note: 'Objetivo']
+  "fecha_inicio" "date" [note: 'Inicio']
+  "fecha_fin" "date" [note: 'Fin']
+  "estado" "text" [not null, note: 'planificada | activa | cerrada | cancelada']
+  "responsable_persona_id" "bigint" [note: 'Responsable']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Campañas que agrupan trabajos, grilla y archivos'
+}
+
+Table "pub"."grilla_item" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "fecha_programada" "date" [not null, note: 'Fecha prevista de publicación']
+  "canal_id" "bigint" [not null, note: 'Red o canal']
+  "tipo_pieza_id" "bigint" [note: 'Formato (reel, post, historia)']
+  "campana_id" "bigint" [note: 'Campaña']
+  "tema" "text" [not null, note: 'Tema o idea']
+  "copy" "text" [note: 'Texto de la publicación']
+  "responsable_persona_id" "bigint" [note: 'Responsable']
+  "trabajo_id" "bigint" [note: 'Trabajo que la produce (se vincula al crearlo)']
+  "estado" "text" [not null, note: 'idea | planificado | en_produccion | listo | publicado | cancelado']
+  "notas" "text" [note: 'Notas']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Grilla de contenidos: qué se publica, en qué red y qué día'
+}
+
+Table "pub"."publicacion" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "trabajo_id" "bigint" [not null, note: 'Trabajo']
+  "etapa_version_id" "bigint" [note: 'Versión aprobada publicada']
+  "archivo_id" "bigint" [note: 'Archivo exacto publicado']
+  "canal_id" "bigint" [not null, note: 'Canal']
+  "grilla_item_id" "bigint" [note: 'Ítem de la grilla que cumple']
+  "tipo" "text" [not null, note: 'publicado (redes/web) | impreso | entregado (al área) | instalado (en sede)']
+  "publicado_en" "timestamp with time zone" [not null, note: 'Fecha y hora']
+  "enlace" "text" [note: 'URL de la publicación']
+  "cantidad" "integer" [note: 'Cantidad impresa']
+  "sede_id" "bigint" [note: 'Sede donde se instaló o entregó']
+  "notas" "text" [note: 'Notas']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Registro de lo publicado, impreso, entregado o instalado, con la versión final usada'
+}
+
+Table "seg"."delegacion" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "titular_persona_id" "bigint" [not null, note: 'Quien delega (ej. Yasica)']
+  "delegado_persona_id" "bigint" [not null, note: 'Quien aprueba en su lugar']
+  "alcance" "text" [not null, note: 'todo | tickets | piezas']
+  "vigente_desde" "date" [not null, note: 'Inicio']
+  "vigente_hasta" "date" [note: 'Fin (null = hasta revocar)']
+  "motivo" "text" [note: 'Por qué se delega']
+  "activo" "boolean" [not null, note: 'false = revocada']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Un aprobador (ej. Gerencia) autoriza a otra persona a aprobar en su lugar por un periodo'
+}
+
+Table "seg"."permiso" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "codigo" "text" [unique, not null, note: 'modulo.accion']
+  "modulo" "text" [not null, note: 'Módulo al que pertenece']
+  "descripcion" "text" [not null, note: 'Qué permite hacer']
+  Note: 'Acciones que el sistema controla, ej. aprobacion.final'
+}
+
+Table "seg"."persona" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "nombres" "text" [not null, note: 'Nombres']
+  "apellidos" "text" [not null, note: 'Apellidos']
+  "correo" "text" [note: 'Correo corporativo (único, sin distinguir mayúsculas)']
+  "telefono" "text" [note: 'Teléfono o anexo']
+  "area_id" "bigint" [note: 'Área a la que pertenece']
+  "sede_id" "bigint" [note: 'Sede donde trabaja habitualmente']
+  "cargo" "text" [note: 'Cargo descriptivo (texto libre). Los permisos NO dependen de esto sino de los roles']
+  "es_externo" "boolean" [not null, note: 'true para personas fuera de la empresa']
+  "activo" "boolean" [not null, note: 'false = ya no está en la empresa; se conserva para el historial']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Personas conocidas por el sistema: equipo, aprobadores, solicitantes frecuentes. Puede no tener usuario (ej. Henry)'
+}
+
+Table "seg"."rol" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "codigo" "text" [unique, not null, note: 'Código usado por la app y las reglas de aprobación']
+  "nombre" "text" [not null, note: 'Nombre visible']
+  "descripcion" "text" [note: 'Para qué sirve el rol']
+  "es_sistema" "boolean" [not null, note: 'true = no se puede eliminar desde la interfaz']
+  "activo" "boolean" [not null, note: 'false = no se puede asignar']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Roles (gerencia, coordinador, líder audiovisual, diseñador, practicante, compras, controller, admin TI)'
+}
+
+Table "seg"."rol_permiso" {
+  "rol_id" "bigint" [pk, note: 'Rol']
+  "permiso_id" "bigint" [pk, note: 'Permiso otorgado']
+  Note: 'Permisos que otorga cada rol'
+}
+
+Table "seg"."sesion" {
+  "id" "uuid" [pk, note: 'Identificador interno']
+  "usuario_id" "bigint" [not null, note: 'Dueño de la sesión']
+  "token_hash" "text" [unique, not null, note: 'SHA-256 del token de la cookie (nunca el token)']
+  "creada_en" "timestamp with time zone" [not null, note: 'Inicio']
+  "expira_en" "timestamp with time zone" [not null, note: 'Vencimiento']
+  "ultimo_uso" "timestamp with time zone" [not null, note: 'Última petición']
+  "ip" "inet" [note: 'IP de origen']
+  "agente" "text" [note: 'Navegador / dispositivo']
+  "revocada_en" "timestamp with time zone" [note: 'Cierre de sesión o revocación']
+  Note: 'Sesiones activas en servidor (se pueden revocar). No se audita fila a fila'
+}
+
+Table "seg"."usuario" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "persona_id" "bigint" [unique, not null, note: 'Persona dueña de la cuenta']
+  "usuario" "text" [not null, note: 'Nombre de inicio de sesión (único)']
+  "hash_contrasena" "text" [not null, note: 'Hash bcrypt (costo 12, incluye sal). Nunca la contraseña. Se excluye de la auditoría']
+  "debe_cambiar_contrasena" "boolean" [not null, note: 'Obliga a cambiarla en el próximo ingreso']
+  "mfa_secreto" "text" [note: 'Secreto TOTP cifrado por la app (2FA opcional). Se excluye de la auditoría']
+  "intentos_fallidos" "smallint" [not null, note: 'Intentos fallidos seguidos (se reinicia al entrar)']
+  "bloqueado_hasta" "timestamp with time zone" [note: 'Bloqueo temporal por intentos fallidos']
+  "ultimo_acceso_en" "timestamp with time zone" [note: 'Último ingreso exitoso']
+  "activo" "boolean" [not null, note: 'false = no puede ingresar']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Cuenta de acceso: una por persona (no por cargo)'
+}
+
+Table "seg"."usuario_rol" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "usuario_id" "bigint" [not null, note: 'Usuario']
+  "rol_id" "bigint" [not null, note: 'Rol asignado']
+  "area_id" "bigint" [note: 'Si se llena, el rol aplica solo a esa área (ej. líder solo de Audiovisual)']
+  "vigente_desde" "date" [not null, note: 'Desde cuándo rige']
+  "vigente_hasta" "date" [note: 'Hasta cuándo rige (null = indefinido). Para retirar un rol se cierra la fecha, no se borra']
+  "motivo" "text" [note: 'Ej. "Coordinación temporal mientras se contrata coordinador"']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  Note: 'Asignación de roles a usuarios con vigencia. Permite un coordinador temporal y reasignar sin perder historial'
+}
+
+Table "tic"."ticket" {
+  "id" "bigint" [pk, note: 'Identificador interno']
+  "codigo" "text" [unique, not null, note: 'Código público, ej. TK-2026-00001. El solicitante lo usa para ver el estado']
+  "origen" "text" [not null, note: 'formulario (red interna, sin login) | verbal (lo registra Marketing, ej. Gerencia) | interno_marketing (Diseño <-> Audiovisual)']
+  "solicitante_nombre" "text" [not null, note: 'Nombre escrito por el solicitante']
+  "solicitante_persona_id" "bigint" [note: 'Persona del directorio, si se identificó']
+  "solicitante_area_id" "bigint" [not null, note: 'Área que pide']
+  "solicitante_sede_id" "bigint" [note: 'Sede (obligatoria para Recepción)']
+  "solicitante_contacto" "text" [note: 'Anexo o correo para coordinar (opcional)']
+  "titulo" "text" [not null, note: 'Resumen corto']
+  "descripcion" "text" [not null, note: 'Lo que se solicita']
+  "area_destino_id" "bigint" [note: 'Subárea que lo atiende (Diseño o Audiovisual), definida al aprobar']
+  "tipo_pieza_id" "bigint" [note: 'Pieza solicitada, si se conoce']
+  "asignado_persona_id" "bigint" [note: 'Responsable en Marketing']
+  "prioridad" "text" [not null, note: 'baja | normal | alta | urgente']
+  "motivo_urgencia" "text" [note: 'Obligatorio si es urgente']
+  "fecha_deseada" "date" [note: 'Fecha que pide el solicitante']
+  "plazo_acordado" "date" [note: 'Plazo coordinado con el solicitante (opcional)']
+  "estado" "text" [not null, note: 'nuevo | por_aprobar | requiere_info | aprobado | en_produccion | por_validar | cerrado | rechazado | duplicado | cancelado']
+  "resultado_cierre" "text" [note: 'conforme | con_observaciones | no_conforme | sin_respuesta']
+  "cerrado_en" "timestamp with time zone" [note: 'Fecha de cierre']
+  "duplicado_de_id" "bigint" [note: 'Ticket original si es duplicado']
+  "confidencial" "boolean" [not null, note: 'true = solo lo ven gerencia, coordinación, líderes y participantes']
+  "ip_origen" "inet" [note: 'IP desde la que se envió el formulario']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  "creado_por" "bigint" [note: 'Usuario que creó el registro']
+  "actualizado_en" "timestamp with time zone" [not null, note: 'Fecha y hora del último cambio']
+  "actualizado_por" "bigint" [note: 'Usuario que hizo el último cambio']
+  "clave_validacion_hash" "text" [note: 'SHA-256 de la clave entregada al solicitante para validar la entrega desde la página del código (la clave nunca se guarda)']
+  Note: 'Solicitud de otra área (o pedido verbal/interno) a Marketing. Se consulta con su código'
+}
+
+Table "tic"."ticket_archivo" {
+  "ticket_id" "bigint" [pk, note: 'Ticket']
+  "archivo_id" "bigint" [pk, note: 'Archivo']
+  "creado_en" "timestamp with time zone" [not null, note: 'Fecha y hora de creación']
+  Note: 'Adjuntos del ticket (referencias, logos, textos)'
+}
+
+Ref: "cat"."area"."area_padre_id" > "cat"."area"."id"
+Ref: "seg"."persona"."area_id" > "cat"."area"."id"
+Ref: "seg"."persona"."sede_id" > "cat"."sede"."id"
+Ref: "seg"."usuario"."persona_id" > "seg"."persona"."id"
+Ref: "cfg"."parametro"."actualizado_por" > "seg"."usuario"."id"
+Ref: "cat"."area"."creado_por" > "seg"."usuario"."id"
+Ref: "cat"."area"."actualizado_por" > "seg"."usuario"."id"
+Ref: "cat"."sede"."creado_por" > "seg"."usuario"."id"
+Ref: "cat"."sede"."actualizado_por" > "seg"."usuario"."id"
+Ref: "seg"."persona"."creado_por" > "seg"."usuario"."id"
+Ref: "seg"."persona"."actualizado_por" > "seg"."usuario"."id"
+Ref: "seg"."usuario"."creado_por" > "seg"."usuario"."id"
+Ref: "seg"."usuario"."actualizado_por" > "seg"."usuario"."id"
+Ref: "seg"."rol"."creado_por" > "seg"."usuario"."id"
+Ref: "seg"."rol"."actualizado_por" > "seg"."usuario"."id"
+Ref: "seg"."rol_permiso"."rol_id" > "seg"."rol"."id"
+Ref: "seg"."rol_permiso"."permiso_id" > "seg"."permiso"."id"
+Ref: "seg"."usuario_rol"."usuario_id" > "seg"."usuario"."id"
+Ref: "seg"."usuario_rol"."rol_id" > "seg"."rol"."id"
+Ref: "seg"."usuario_rol"."area_id" > "cat"."area"."id"
+Ref: "seg"."usuario_rol"."creado_por" > "seg"."usuario"."id"
+Ref: "seg"."usuario_rol"."actualizado_por" > "seg"."usuario"."id"
+Ref: "cat"."lugar"."creado_por" > "seg"."usuario"."id"
+Ref: "cat"."lugar"."actualizado_por" > "seg"."usuario"."id"
+Ref: "cat"."canal"."actualizado_por" > "seg"."usuario"."id"
+Ref: "seg"."delegacion"."titular_persona_id" > "seg"."persona"."id"
+Ref: "seg"."delegacion"."delegado_persona_id" > "seg"."persona"."id"
+Ref: "seg"."delegacion"."creado_por" > "seg"."usuario"."id"
+Ref: "seg"."delegacion"."actualizado_por" > "seg"."usuario"."id"
+Ref: "seg"."sesion"."usuario_id" > "seg"."usuario"."id"
+Ref: "cat"."lugar"."sede_id" > "cat"."sede"."id"
+Ref: "cat"."tipo_pieza"."area_id" > "cat"."area"."id"
+Ref: "cat"."tipo_pieza"."creado_por" > "seg"."usuario"."id"
+Ref: "cat"."tipo_pieza"."actualizado_por" > "seg"."usuario"."id"
+Ref: "cat"."canal"."creado_por" > "seg"."usuario"."id"
+Ref: "cat"."tipo_actividad"."area_id" > "cat"."area"."id"
+Ref: "cat"."tipo_actividad"."creado_por" > "seg"."usuario"."id"
+Ref: "cat"."tipo_actividad"."actualizado_por" > "seg"."usuario"."id"
+Ref: "cat"."motivo"."creado_por" > "seg"."usuario"."id"
+Ref: "cat"."motivo"."actualizado_por" > "seg"."usuario"."id"
+Ref: "cat"."tipo_requerimiento"."creado_por" > "seg"."usuario"."id"
+Ref: "cat"."tipo_requerimiento"."actualizado_por" > "seg"."usuario"."id"
+Ref: "dam"."almacen"."creado_por" > "seg"."usuario"."id"
+Ref: "dam"."almacen"."actualizado_por" > "seg"."usuario"."id"
+Ref: "dam"."archivo"."almacen_id" > "dam"."almacen"."id"
+Ref: "dam"."archivo"."creado_por" > "seg"."usuario"."id"
+Ref: "dam"."archivo"."actualizado_por" > "seg"."usuario"."id"
+Ref: "dam"."archivo_licencia"."licencia_id" > "dam"."licencia"."id"
+Ref: "dam"."etiqueta"."creado_por" > "seg"."usuario"."id"
+Ref: "dam"."archivo_etiqueta"."archivo_id" > "dam"."archivo"."id"
+Ref: "dam"."archivo_etiqueta"."etiqueta_id" > "dam"."etiqueta"."id"
+Ref: "dam"."licencia"."contrato_archivo_id" > "dam"."archivo"."id"
+Ref: "dam"."licencia"."creado_por" > "seg"."usuario"."id"
+Ref: "dam"."licencia"."actualizado_por" > "seg"."usuario"."id"
+Ref: "dam"."archivo_licencia"."archivo_id" > "dam"."archivo"."id"
+Ref: "dir"."proveedor"."creado_por" > "seg"."usuario"."id"
+Ref: "dir"."proveedor"."actualizado_por" > "seg"."usuario"."id"
+Ref: "dir"."proveedor_contacto"."proveedor_id" > "dir"."proveedor"."id"
+Ref: "dir"."proveedor_contacto"."creado_por" > "seg"."usuario"."id"
+Ref: "dir"."proveedor_contacto"."actualizado_por" > "seg"."usuario"."id"
+Ref: "dir"."talento"."creado_por" > "seg"."usuario"."id"
+Ref: "dir"."talento"."actualizado_por" > "seg"."usuario"."id"
+Ref: "dir"."talento_documento"."talento_id" > "dir"."talento"."id"
+Ref: "dir"."talento_documento"."archivo_id" > "dam"."archivo"."id"
+Ref: "dir"."talento_documento"."creado_por" > "seg"."usuario"."id"
+Ref: "pub"."campana"."responsable_persona_id" > "seg"."persona"."id"
+Ref: "pub"."campana"."creado_por" > "seg"."usuario"."id"
+Ref: "pub"."campana"."actualizado_por" > "seg"."usuario"."id"
+Ref: "tic"."ticket"."solicitante_persona_id" > "seg"."persona"."id"
+Ref: "tic"."ticket"."solicitante_area_id" > "cat"."area"."id"
+Ref: "tic"."ticket"."solicitante_sede_id" > "cat"."sede"."id"
+Ref: "tic"."ticket"."area_destino_id" > "cat"."area"."id"
+Ref: "tic"."ticket"."tipo_pieza_id" > "cat"."tipo_pieza"."id"
+Ref: "tic"."ticket"."asignado_persona_id" > "seg"."persona"."id"
+Ref: "tic"."ticket"."duplicado_de_id" > "tic"."ticket"."id"
+Ref: "tic"."ticket"."creado_por" > "seg"."usuario"."id"
+Ref: "tic"."ticket"."actualizado_por" > "seg"."usuario"."id"
+Ref: "tic"."ticket_archivo"."ticket_id" > "tic"."ticket"."id"
+Ref: "tic"."ticket_archivo"."archivo_id" > "dam"."archivo"."id"
+Ref: "flujo"."plantilla"."area_id" > "cat"."area"."id"
+Ref: "flujo"."plantilla"."creado_por" > "seg"."usuario"."id"
+Ref: "flujo"."plantilla"."actualizado_por" > "seg"."usuario"."id"
+Ref: "flujo"."plantilla_etapa"."plantilla_id" > "flujo"."plantilla"."id"
+Ref: "flujo"."plantilla_etapa"."creado_por" > "seg"."usuario"."id"
+Ref: "flujo"."plantilla_etapa"."actualizado_por" > "seg"."usuario"."id"
+Ref: "flujo"."plantilla_nivel"."plantilla_etapa_id" > "flujo"."plantilla_etapa"."id"
+Ref: "flujo"."plantilla_nivel"."rol_aprobador_id" > "seg"."rol"."id"
+Ref: "flujo"."plantilla_nivel"."rol_alterno_id" > "seg"."rol"."id"
+Ref: "flujo"."plantilla_nivel"."creado_por" > "seg"."usuario"."id"
+Ref: "flujo"."plantilla_nivel"."actualizado_por" > "seg"."usuario"."id"
+Ref: "flujo"."trabajo"."ticket_id" > "tic"."ticket"."id"
+Ref: "flujo"."trabajo"."plantilla_id" > "flujo"."plantilla"."id"
+Ref: "flujo"."trabajo"."area_id" > "cat"."area"."id"
+Ref: "flujo"."trabajo"."tipo_pieza_id" > "cat"."tipo_pieza"."id"
+Ref: "flujo"."trabajo"."campana_id" > "pub"."campana"."id"
+Ref: "flujo"."trabajo"."responsable_persona_id" > "seg"."persona"."id"
+Ref: "flujo"."trabajo"."descarte_motivo_id" > "cat"."motivo"."id"
+Ref: "flujo"."trabajo"."descartado_por" > "seg"."usuario"."id"
+Ref: "flujo"."trabajo"."creado_por" > "seg"."usuario"."id"
+Ref: "flujo"."trabajo"."actualizado_por" > "seg"."usuario"."id"
+Ref: "flujo"."trabajo_participante"."trabajo_id" > "flujo"."trabajo"."id"
+Ref: "flujo"."trabajo_participante"."persona_id" > "seg"."persona"."id"
+Ref: "flujo"."trabajo_participante"."creado_por" > "seg"."usuario"."id"
+Ref: "flujo"."trabajo_etapa"."trabajo_id" > "flujo"."trabajo"."id"
+Ref: "flujo"."trabajo_etapa"."plantilla_etapa_id" > "flujo"."plantilla_etapa"."id"
+Ref: "flujo"."trabajo_etapa"."responsable_persona_id" > "seg"."persona"."id"
+Ref: "flujo"."trabajo_etapa"."creado_por" > "seg"."usuario"."id"
+Ref: "flujo"."trabajo_etapa"."actualizado_por" > "seg"."usuario"."id"
+Ref: "flujo"."trabajo"."etapa_actual_id" > "flujo"."trabajo_etapa"."id"
+Ref: "flujo"."etapa_version"."trabajo_etapa_id" > "flujo"."trabajo_etapa"."id"
+Ref: "flujo"."etapa_version"."enviada_por" > "seg"."usuario"."id"
+Ref: "flujo"."etapa_version"."creado_por" > "seg"."usuario"."id"
+Ref: "flujo"."etapa_version"."actualizado_por" > "seg"."usuario"."id"
+Ref: "flujo"."etapa_version_archivo"."etapa_version_id" > "flujo"."etapa_version"."id"
+Ref: "flujo"."etapa_version_archivo"."archivo_id" > "dam"."archivo"."id"
+Ref: "flujo"."etapa_version_archivo"."creado_por" > "seg"."usuario"."id"
+Ref: "flujo"."trabajo"."version_final_id" > "flujo"."etapa_version"."id"
+Ref: "flujo"."aprobacion"."ticket_id" > "tic"."ticket"."id"
+Ref: "flujo"."aprobacion"."etapa_version_id" > "flujo"."etapa_version"."id"
+Ref: "flujo"."aprobacion"."plantilla_nivel_id" > "flujo"."plantilla_nivel"."id"
+Ref: "flujo"."aprobacion"."etapa_retorno_id" > "flujo"."trabajo_etapa"."id"
+Ref: "flujo"."aprobacion"."motivo_id" > "cat"."motivo"."id"
+Ref: "flujo"."aprobacion"."aprobador_persona_id" > "seg"."persona"."id"
+Ref: "flujo"."aprobacion"."registrado_por" > "seg"."usuario"."id"
+Ref: "flujo"."aprobacion"."delegacion_id" > "seg"."delegacion"."id"
+Ref: "flujo"."aprobacion"."evidencia_archivo_id" > "dam"."archivo"."id"
+Ref: "flujo"."etapa_version"."origen_aprobacion_id" > "flujo"."aprobacion"."id"
+Ref: "ops"."actividad_participante"."persona_id" > "seg"."persona"."id"
+Ref: "ops"."actividad_participante"."talento_id" > "dir"."talento"."id"
+Ref: "flujo"."comentario"."trabajo_id" > "flujo"."trabajo"."id"
+Ref: "flujo"."comentario"."ticket_id" > "tic"."ticket"."id"
+Ref: "flujo"."comentario"."etapa_version_id" > "flujo"."etapa_version"."id"
+Ref: "flujo"."comentario"."autor_persona_id" > "seg"."persona"."id"
+Ref: "flujo"."comentario"."respuesta_a_id" > "flujo"."comentario"."id"
+Ref: "flujo"."comentario"."archivo_id" > "dam"."archivo"."id"
+Ref: "flujo"."comentario"."creado_por" > "seg"."usuario"."id"
+Ref: "flujo"."mencion"."comentario_id" > "flujo"."comentario"."id"
+Ref: "flujo"."mencion"."persona_id" > "seg"."persona"."id"
+Ref: "flujo"."historial_estado"."usuario_id" > "seg"."usuario"."id"
+Ref: "ops"."actividad"."tipo_actividad_id" > "cat"."tipo_actividad"."id"
+Ref: "ops"."actividad"."trabajo_id" > "flujo"."trabajo"."id"
+Ref: "ops"."actividad"."trabajo_etapa_id" > "flujo"."trabajo_etapa"."id"
+Ref: "ops"."actividad"."responsable_persona_id" > "seg"."persona"."id"
+Ref: "ops"."actividad"."sede_id" > "cat"."sede"."id"
+Ref: "ops"."actividad"."lugar_id" > "cat"."lugar"."id"
+Ref: "ops"."actividad"."creado_por" > "seg"."usuario"."id"
+Ref: "ops"."actividad"."actualizado_por" > "seg"."usuario"."id"
+Ref: "ops"."actividad_participante"."actividad_id" > "ops"."actividad"."id"
+Ref: "pub"."grilla_item"."canal_id" > "cat"."canal"."id"
+Ref: "pub"."grilla_item"."tipo_pieza_id" > "cat"."tipo_pieza"."id"
+Ref: "pub"."grilla_item"."campana_id" > "pub"."campana"."id"
+Ref: "pub"."grilla_item"."responsable_persona_id" > "seg"."persona"."id"
+Ref: "pub"."grilla_item"."trabajo_id" > "flujo"."trabajo"."id"
+Ref: "pub"."grilla_item"."creado_por" > "seg"."usuario"."id"
+Ref: "pub"."grilla_item"."actualizado_por" > "seg"."usuario"."id"
+Ref: "pub"."publicacion"."trabajo_id" > "flujo"."trabajo"."id"
+Ref: "pub"."publicacion"."etapa_version_id" > "flujo"."etapa_version"."id"
+Ref: "pub"."publicacion"."archivo_id" > "dam"."archivo"."id"
+Ref: "pub"."publicacion"."canal_id" > "cat"."canal"."id"
+Ref: "pub"."publicacion"."grilla_item_id" > "pub"."grilla_item"."id"
+Ref: "pub"."publicacion"."sede_id" > "cat"."sede"."id"
+Ref: "pub"."publicacion"."creado_por" > "seg"."usuario"."id"
+Ref: "pub"."publicacion"."actualizado_por" > "seg"."usuario"."id"
+Ref: "compras"."requerimiento"."tipo_id" > "cat"."tipo_requerimiento"."id"
+Ref: "compras"."requerimiento"."solicitante_persona_id" > "seg"."persona"."id"
+Ref: "compras"."requerimiento"."responsable_persona_id" > "seg"."persona"."id"
+Ref: "compras"."requerimiento"."trabajo_id" > "flujo"."trabajo"."id"
+Ref: "compras"."requerimiento"."actividad_id" > "ops"."actividad"."id"
+Ref: "compras"."requerimiento"."proveedor_id" > "dir"."proveedor"."id"
+Ref: "compras"."requerimiento"."sede_origen_id" > "cat"."sede"."id"
+Ref: "compras"."requerimiento"."sede_destino_id" > "cat"."sede"."id"
+Ref: "compras"."requerimiento"."lugar_id" > "cat"."lugar"."id"
+Ref: "compras"."requerimiento"."creado_por" > "seg"."usuario"."id"
+Ref: "compras"."requerimiento"."actualizado_por" > "seg"."usuario"."id"
+Ref: "compras"."requerimiento_item"."requerimiento_id" > "compras"."requerimiento"."id"
+Ref: "compras"."requerimiento_item"."creado_por" > "seg"."usuario"."id"
+Ref: "compras"."requerimiento_item"."actualizado_por" > "seg"."usuario"."id"
+Ref: "compras"."ajuste_precio"."requerimiento_id" > "compras"."requerimiento"."id"
+Ref: "compras"."ajuste_precio"."item_id" > "compras"."requerimiento_item"."id"
+Ref: "compras"."ajuste_precio"."realizado_por_persona_id" > "seg"."persona"."id"
+Ref: "compras"."ajuste_precio"."creado_por" > "seg"."usuario"."id"
+Ref: "compras"."requerimiento_archivo"."requerimiento_id" > "compras"."requerimiento"."id"
+Ref: "compras"."requerimiento_archivo"."archivo_id" > "dam"."archivo"."id"
+Ref: "notif"."notificacion"."persona_id" > "seg"."persona"."id"
+Ref: "notif"."suscripcion_push"."persona_id" > "seg"."persona"."id"
+Ref: "notif"."preferencia"."persona_id" > "seg"."persona"."id"
+
+TableGroup seg {
+  "seg"."delegacion"
+  "seg"."permiso"
+  "seg"."persona"
+  "seg"."rol"
+  "seg"."rol_permiso"
+  "seg"."sesion"
+  "seg"."usuario"
+  "seg"."usuario_rol"
+}
+
+TableGroup cat {
+  "cat"."area"
+  "cat"."canal"
+  "cat"."lugar"
+  "cat"."motivo"
+  "cat"."sede"
+  "cat"."tipo_actividad"
+  "cat"."tipo_pieza"
+  "cat"."tipo_requerimiento"
+}
+
+TableGroup tic {
+  "tic"."ticket"
+  "tic"."ticket_archivo"
+}
+
+TableGroup flujo {
+  "flujo"."aprobacion"
+  "flujo"."comentario"
+  "flujo"."etapa_version"
+  "flujo"."etapa_version_archivo"
+  "flujo"."historial_estado"
+  "flujo"."mencion"
+  "flujo"."plantilla"
+  "flujo"."plantilla_etapa"
+  "flujo"."plantilla_nivel"
+  "flujo"."trabajo"
+  "flujo"."trabajo_etapa"
+  "flujo"."trabajo_participante"
+}
+
+TableGroup ops {
+  "ops"."actividad"
+  "ops"."actividad_participante"
+}
+
+TableGroup dam {
+  "dam"."almacen"
+  "dam"."archivo"
+  "dam"."archivo_etiqueta"
+  "dam"."archivo_licencia"
+  "dam"."etiqueta"
+  "dam"."licencia"
+}
+
+TableGroup pub {
+  "pub"."campana"
+  "pub"."grilla_item"
+  "pub"."publicacion"
+}
+
+TableGroup compras {
+  "compras"."ajuste_precio"
+  "compras"."requerimiento"
+  "compras"."requerimiento_archivo"
+  "compras"."requerimiento_item"
+}
+
+TableGroup dir {
+  "dir"."proveedor"
+  "dir"."proveedor_contacto"
+  "dir"."talento"
+  "dir"."talento_documento"
+}
+
+TableGroup notif {
+  "notif"."notificacion"
+  "notif"."preferencia"
+  "notif"."suscripcion_push"
+}
+
+TableGroup cfg {
+  "cfg"."correlativo"
+  "cfg"."parametro"
+}
+
+TableGroup aud {
+  "aud"."evento_seguridad"
+  "aud"."registro_cambio"
+}

@@ -1,0 +1,10 @@
+{
+  "name": "mkt-bd-herramientas",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "probar": "node probar.mjs ..",
+    "diccionario": "node diccionario.mjs .. ../../docs"
+  },
+  "dependencies": { "@electric-sql/pglite": "0.6.1" }
+}
