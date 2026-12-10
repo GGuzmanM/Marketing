@@ -34,6 +34,8 @@ const AYUDAS: Record<string, string> = {
   codigo: 'Letras, números y guion bajo. Después no se puede cambiar.',
   orden: 'El número menor aparece primero en las listas.',
 };
+/** Extensiones de archivo más comunes del equipo; las demás se escriben con "Otro". */
+const EXTENSIONES = ['ai', 'psd', 'indd', 'pdf', 'jpg', 'png', 'svg', 'eps', 'tiff', 'gif', 'pptx', 'docx', 'xlsx', 'mp4', 'mov', 'prproj', 'aep', 'mp3', 'wav', 'zip'];
 const COLORES = ['#1f4e79', '#2a7651', '#8f5d00', '#b3372b', '#554fa3', '#1b7479', '#a8457e', '#5b6672'];
 
 /** Catálogos editables (RF-10): lo que antes estaba fijo en el sistema viejo. */
@@ -317,7 +319,7 @@ function Lista({ def, alCambiar }: { def: Def; alCambiar: () => void }) {
       )}
 
       {editando && (
-        <FormularioRegistro def={def} uno={p.uno} fila={editando === 'nuevo' ? null : editando} referencias={datos?.referencias ?? {}}
+        <FormularioRegistro def={def} uno={p.uno} fila={editando === 'nuevo' ? null : editando} referencias={datos?.referencias ?? {}} filas={todas}
           alCerrar={() => setEditando(null)} alGuardar={alGuardar} />
       )}
     </section>
@@ -325,12 +327,12 @@ function Lista({ def, alCambiar }: { def: Def; alCambiar: () => void }) {
 }
 
 /** Ventana para agregar o editar un registro. */
-function FormularioRegistro({ def, uno, fila, referencias, alCerrar, alGuardar }: {
-  def: Def; uno: string; fila: Fila | null; referencias: Referencias; alCerrar: () => void; alGuardar: () => void;
+function FormularioRegistro({ def, uno, fila, referencias, filas, alCerrar, alGuardar }: {
+  def: Def; uno: string; fila: Fila | null; referencias: Referencias; filas: Fila[]; alCerrar: () => void; alGuardar: () => void;
 }) {
   const [v, setV] = useState<Record<string, unknown>>(() => Object.fromEntries(def.campos.map(c => {
     const actual = fila?.[c.nombre];
-    if (c.tipo === 'lista') return [c.nombre, ((actual as string[]) ?? []).join(', ')];
+    if (c.tipo === 'lista') return [c.nombre, [...((actual as string[]) ?? [])]];
     if (c.tipo === 'booleano') return [c.nombre, !!actual];
     return [c.nombre, actual ?? ''];
   })));
@@ -378,11 +380,30 @@ function FormularioRegistro({ def, uno, fila, referencias, alCerrar, alGuardar }
             const bloqueado = !!fila && !!c.fijo;
             const valor = v[c.nombre];
             const poner = (x: unknown) => setV({ ...v, [c.nombre]: x });
-            const ayuda = bloqueado ? 'No se cambia: lo usan otros registros.'
-              : c.tipo === 'lista' ? 'Separe con comas, por ejemplo: jpg, png, pdf' : AYUDAS[c.nombre];
+            const ayuda = bloqueado ? 'No se cambia: lo usan otros registros.' : AYUDAS[c.nombre];
+            // Los que se eligen con botones no van dentro de una etiqueta: al pulsar el título se marcaría el primero
+            if (c.tipo === 'lista' || c.tipo === 'color') {
+              return (
+                <div key={c.nombre} className="campo campo-entero">
+                  <span className="campo-etiqueta">{c.etiqueta.replace(/\s*\(separadas por coma\)$/, '')}</span>
+                  {c.tipo === 'lista' ? (
+                    <ElegirExtensiones valor={valor as string[]} alCambiar={poner}
+                      opciones={[...EXTENSIONES, ...filas.flatMap(f => (f[c.nombre] as string[] | null) ?? [])]} />
+                  ) : (
+                    <span className="elegir-color">
+                      {COLORES.map(col => (
+                        <button type="button" key={col} className={String(valor).toLowerCase() === col ? 'elegido' : ''} style={{ background: col }}
+                          onClick={() => poner(col)} aria-label={`Color ${col}`} />
+                      ))}
+                      <input type="color" value={String(valor || '#1f4e79')} onChange={e => poner(e.target.value)} title="Otro color" aria-label="Otro color" />
+                    </span>
+                  )}
+                </div>
+              );
+            }
             return (
-              <div key={c.nombre} className={c.tipo === 'texto_largo' || c.tipo === 'lista' || c.tipo === 'color' ? 'campo-entero' : ''}>
-                <Campo etiqueta={c.etiqueta.replace(/\s*\(separadas por coma\)$/, '')} obligatorio={c.requerido && !bloqueado} ayuda={ayuda}>
+              <div key={c.nombre} className={c.tipo === 'texto_largo' ? 'campo-entero' : ''}>
+                <Campo etiqueta={c.etiqueta} obligatorio={c.requerido && !bloqueado} ayuda={ayuda}>
                   {c.tipo === 'opcion' ? (
                     <select disabled={bloqueado} value={String(valor)} onChange={e => poner(e.target.value)} autoFocus={c.nombre === primero}>
                       <option value="">Elija</option>
@@ -396,14 +417,6 @@ function FormularioRegistro({ def, uno, fila, referencias, alCerrar, alGuardar }
                     </select>
                   ) : c.tipo === 'texto_largo' ? (
                     <textarea rows={3} value={String(valor)} onChange={e => poner(e.target.value)} autoFocus={c.nombre === primero} />
-                  ) : c.tipo === 'color' ? (
-                    <span className="elegir-color">
-                      {COLORES.map(col => (
-                        <button type="button" key={col} className={String(valor).toLowerCase() === col ? 'elegido' : ''} style={{ background: col }}
-                          onClick={() => poner(col)} aria-label={`Color ${col}`} />
-                      ))}
-                      <input type="color" value={String(valor || '#1f4e79')} onChange={e => poner(e.target.value)} title="Otro color" />
-                    </span>
                   ) : (
                     <input disabled={bloqueado} type={c.tipo === 'entero' ? 'number' : 'text'} min={c.tipo === 'entero' ? 0 : undefined}
                       value={String(valor ?? '')} onChange={e => poner(e.target.value)} autoFocus={c.nombre === primero} />
@@ -426,5 +439,54 @@ function FormularioRegistro({ def, uno, fila, referencias, alCerrar, alGuardar }
       </form>
     </div>,
     document.body,
+  );
+}
+
+/**
+ * Extensiones de archivo: se marcan las comunes con un clic; "Otro" abre una casilla para escribir una que no esté.
+ * Lo escrito se agrega a la lista ya marcado.
+ */
+function ElegirExtensiones({ valor, opciones, alCambiar }: { valor: string[]; opciones: string[]; alCambiar: (v: string[]) => void }) {
+  const [otro, setOtro] = useState(false);
+  const [texto, setTexto] = useState('');
+  const [aviso, setAviso] = useState('');
+  const todas = [...new Set([...opciones, ...valor])];
+
+  const alternar = (x: string) => alCambiar(valor.includes(x) ? valor.filter(y => y !== x) : [...valor, x]);
+  const agregar = () => {
+    const limpia = texto.trim().toLowerCase().replace(/^\./, '');
+    if (!limpia) return;
+    if (!/^[a-z0-9]{1,10}$/.test(limpia)) { setAviso('Solo letras y números, sin espacios (máximo 10). Ejemplo: cdr'); return; }
+    if (!valor.includes(limpia)) alCambiar([...valor, limpia]);
+    setTexto('');
+    setAviso('');
+  };
+
+  return (
+    <>
+      <div className="elegir-lista" role="group" aria-label="Extensiones">
+        {todas.map(x => {
+          const elegida = valor.includes(x);
+          return (
+            <button type="button" key={x} className={`opcion-chip ${elegida ? 'elegida' : ''}`} aria-pressed={elegida} onClick={() => alternar(x)}>
+              {elegida && <Icono nombre="check" tamano={13} />}.{x}
+            </button>
+          );
+        })}
+        <button type="button" className={`opcion-chip opcion-otro ${otro ? 'elegida' : ''}`} aria-expanded={otro} onClick={() => { setOtro(!otro); setAviso(''); }}>
+          <Icono nombre="mas" tamano={13} />Otro
+        </button>
+      </div>
+      {otro && (
+        <div className="elegir-otro">
+          <input autoFocus value={texto} maxLength={11} placeholder="Escriba la extensión, por ejemplo: cdr" aria-label="Otra extensión"
+            onChange={e => setTexto(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); agregar(); } }} />
+          <button type="button" className="boton boton-secundario" onClick={agregar} disabled={!texto.trim()}>Agregar</button>
+        </div>
+      )}
+      {aviso ? <span className="campo-mensaje">{aviso}</span>
+        : <span className="campo-ayuda">{valor.length ? `${valor.length} ${valor.length === 1 ? 'marcada' : 'marcadas'}. ` : ''}Marque las que apliquen; si falta alguna, use “Otro”.</span>}
+    </>
   );
 }
