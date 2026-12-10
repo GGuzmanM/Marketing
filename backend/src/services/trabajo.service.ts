@@ -241,6 +241,9 @@ export async function editar(u: Usuario, codigo: string, d: CambiosTrabajo) {
 
     await fijar(c, u, null);
     await T.actualizar(c, t.id, cambios);
+    if (cambios.confidencial === true) {
+      await c.query('update ops.actividad set confidencial = true where trabajo_id = $1 and not confidencial', [t.id]);
+    }
     if (nuevoResponsable) await T.reasignarEtapasAbiertas(c, t.id, t.responsable_persona_id, nuevoResponsable);
     if (d.implicados) {
       for (const p of d.implicados) {
@@ -589,6 +592,8 @@ export async function omitirEtapa(u: Usuario, codigo: string, etapaId: number, m
 // ---------------------------------------------------------------------
 export interface DatosDecision {
   decision: 'aprobado' | 'observado' | 'rechazado';
+  /** Nivel que la persona tenía en pantalla al decidir. */
+  nivel?: number | null;
   motivoId?: number | null;
   comentario?: string | null;
   /** Desde qué etapa se rehace (por defecto, la misma que se revisa). */
@@ -611,6 +616,9 @@ export async function decidir(u: Usuario, codigo: string, versionId: number, d: 
     const etapas = await T.etapas(c, t.id);
     const v = (await T.versiones(c, t.id)).find(x => x.id === versionId);
     if (!v || v.estado !== 'enviada') throw conflicto('Esta versión ya no espera una decisión.');
+    if (d.nivel && d.nivel !== v.nivel_pendiente) {
+      throw conflicto('Ese nivel ya fue decidido. Actualice la página para ver en qué quedó.');
+    }
     const e = etapas.find(x => x.id === v.trabajo_etapa_id)!;
     const niveles = (await T.niveles(c, t.plantilla_id)).filter(n => n.plantilla_etapa_id === e.plantilla_etapa_id);
     const n = niveles.find(x => x.nivel === v.nivel_pendiente);

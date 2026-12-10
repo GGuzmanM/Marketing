@@ -1,11 +1,12 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { fechaISO } from '../utils/validacion.js';
 import * as Trabajos from '../services/trabajo.service.js';
 
 const id = z.coerce.number().int().positive();
 const opcional = <T extends z.ZodTypeAny>(s: T) =>
   z.preprocess(v => (v === '' || v === undefined ? null : v), s.nullable());
-const fecha = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha no válida.');
+const fecha = fechaISO;
 const prioridad = z.enum(['baja', 'normal', 'alta', 'urgente']);
 const enlace = z.string().trim().max(500).regex(/^https?:\/\/\S+$/i, 'El enlace debe empezar con http:// o https://');
 const codigoTrabajo = z.string().trim().regex(/^TR-\d{4}-\d{5}$/i, 'El código tiene la forma TR-2026-00001.');
@@ -74,6 +75,8 @@ const esquemaTerminar = z.object({
 
 const esquemaDecision = z.object({
   decision: z.enum(['aprobado', 'observado', 'rechazado'], { error: 'Elija una decisión.' }),
+  // Nivel que la persona tenía en pantalla: si ya se decidió, el envío repetido no pasa al siguiente
+  nivel: opcional(z.coerce.number().int().positive()).optional(),
   motivoId: opcional(id).optional(),
   comentario: opcional(z.string().trim().max(2000)).optional(),
   etapaRetornoId: opcional(id).optional(),

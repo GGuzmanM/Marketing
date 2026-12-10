@@ -59,6 +59,7 @@ export function PanelRevision({ t, opciones, alCambiar }: { t: TrabajoDetalle; o
       const res = await api.post<{ estado: string; siguienteNivel?: string; etapaRetorno?: string }>(
         `/trabajos/${t.codigo}/versiones/${r.versionId}/decision`, {
           decision,
+          nivel: r.nivel.nivel,
           comentario: d.comentario,
           ...(devuelve ? { motivoId: d.motivoId, etapaRetornoId: d.etapaRetornoId } : {}),
           ...(modo === 'tercero' ? { canal: d.canal, enNombreDePersonaId: d.enNombreDePersonaId, ...(evidencia ? { evidenciaUuid: evidencia.uuid } : {}) } : {}),

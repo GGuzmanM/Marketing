@@ -1,12 +1,13 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { fechaISO } from '../utils/validacion.js';
 import * as Usuarios from '../services/usuario.service.js';
 import { prohibido } from '../utils/errores.js';
 
 const id = z.coerce.number().int().positive();
 const opcional = <T extends z.ZodTypeAny>(s: T) =>
   z.preprocess(v => (v === '' || v === undefined ? null : v), s.nullable());
-const fecha = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha no válida.');
+const fecha = fechaISO;
 const motivo = opcional(z.string().trim().max(500));
 
 const esquemaPersona = z.object({

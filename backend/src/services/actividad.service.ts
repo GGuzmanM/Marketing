@@ -156,6 +156,8 @@ async function preparar(c: Consulta, u: Usuario, d: Entrada, anterior: A.Activid
   if (d.trabajoCodigo) {
     if (anterior?.trabajo_codigo?.toUpperCase() === d.trabajoCodigo.toUpperCase()) {
       trabajoId = anterior.trabajo_id;
+      const { rows } = await c.query<{ confidencial: boolean }>('select confidencial from flujo.trabajo where id = $1', [trabajoId]);
+      if (rows[0]?.confidencial) confidencial = true;
     } else {
       const { t } = await Trabajos.cargar(c, u, d.trabajoCodigo);
       trabajoId = t.id;

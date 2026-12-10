@@ -112,6 +112,9 @@ export function actualizar(e: Editor, clave: string, id: number, datos: Record<s
   }
   return conContexto({ usuarioId: e.id, ip: e.ip }, async c => {
     if (!(await Cat.buscar(c, d, id))) throw noEncontrado('No existe ese registro.');
+    if (clave === 'area' && typeof v.area_padre_id === 'number' && (await Cat.areaDesciendeDe(c, v.area_padre_id, id))) {
+      throw invalido('Esa área es una subárea de la que está editando: quedarían una dentro de la otra.');
+    }
     await Cat.actualizar(c, d, id, v);
   });
 }

@@ -24,6 +24,14 @@ export function manejarErrores(err: unknown, _req: Request, res: Response, _next
   if (pg?.code === '23514' || pg?.code === '23502') {
     return res.status(400).json({ error: 'datos_invalidos', mensaje: 'Los datos no cumplen las reglas del sistema.' });
   }
+  // Se eligió algo que ya no existe (o se quiere quitar algo que todavía se usa)
+  if (pg?.code === '23503') {
+    return res.status(400).json({ error: 'datos_invalidos', mensaje: 'Uno de los datos elegidos no existe o todavía está en uso.' });
+  }
+  // Clase 22: un valor que la base no puede guardar (fecha imposible, número fuera de rango, texto demasiado largo)
+  if (typeof pg?.code === 'string' && /^22[0-9A-Z]{3}$/.test(pg.code)) {
+    return res.status(400).json({ error: 'datos_invalidos', mensaje: 'Uno de los datos enviados no es válido.' });
+  }
   if (pg?.code === '23505') return res.status(409).json({ error: 'duplicado', mensaje: 'Ya existe un registro con esos datos.' });
   if ((err as { type?: string })?.type === 'entity.parse.failed') {
     return res.status(400).json({ error: 'datos_invalidos', mensaje: 'El contenido enviado no es válido.' });

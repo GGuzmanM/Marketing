@@ -7,6 +7,8 @@ import { env } from './config/env.js';
 import { rutasApi } from './routes/index.js';
 import { cargarSesion } from './middlewares/sesion.js';
 import { manejarErrores, rutaNoEncontrada } from './middlewares/errores.js';
+import { invalido } from './utils/errores.js';
+import { traeNulo } from './utils/validacion.js';
 
 export function crearApp() {
   const app = express();
@@ -16,6 +18,11 @@ export function crearApp() {
   app.use(helmet());
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
+  // El carácter nulo no se puede guardar en la base: se rechaza antes de llegar a ella
+  app.use('/api', (req, _res, next) => {
+    if (traeNulo(req.body) || traeNulo(req.query)) throw invalido('El texto enviado contiene caracteres no permitidos.');
+    next();
+  });
 
   app.use('/api', cargarSesion, rutasApi);
   app.use('/api', rutaNoEncontrada);

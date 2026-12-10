@@ -1,12 +1,13 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { fechaISO } from '../utils/validacion.js';
 import * as Actividades from '../services/actividad.service.js';
 import type { Usuario } from '../services/trabajo.service.js';
 
 const id = z.coerce.number().int().positive();
 const opcional = <T extends z.ZodTypeAny>(s: T) =>
   z.preprocess(v => (v === '' || v === undefined ? null : v), s.nullable());
-const fecha = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha no válida.').refine(v => !Number.isNaN(Date.parse(`${v}T12:00:00Z`)), 'Fecha no válida.');
+const fecha = fechaISO;
 const hora = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Hora no válida.');
 const codigoTrabajo = z.string().trim().regex(/^TR-\d{4}-\d{5}$/i, 'El código tiene la forma TR-2026-00001.');
 const estado = z.enum(['programada', 'realizada', 'cancelada'], { error: 'Indique si ya se hizo o está programada.' });

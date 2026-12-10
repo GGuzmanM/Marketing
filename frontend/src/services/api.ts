@@ -321,6 +321,7 @@ export interface TrabajoDetalle extends TrabajoResumen {
 
 export interface PendienteDecision {
   version_id: number;
+  nivel_pendiente: number | null;
   numero: number;
   enviada_en: string | null;
   enlace_externo: string | null;

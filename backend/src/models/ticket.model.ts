@@ -172,7 +172,7 @@ export async function historial(c: Consulta, ticketId: number) {
 }
 
 /** Datos mínimos para que el solicitante vea el avance con su código. */
-export async function consultaPublica(c: Consulta, codigo: string) {
+export async function consultaPublica(c: Consulta, codigo: string, bloquear = false) {
   const { rows } = await c.query<{
     id: number; codigo: string; titulo: string; estado: EstadoTicket; confidencial: boolean; area_destino: string | null;
     creado_en: Date; actualizado_en: Date; clave_validacion_hash: string | null; resultado_cierre: ResultadoCierre | null;
@@ -180,7 +180,7 @@ export async function consultaPublica(c: Consulta, codigo: string) {
     `select t.id, t.codigo, t.titulo, t.estado, t.confidencial, ad.nombre as area_destino, t.creado_en, t.actualizado_en,
             t.clave_validacion_hash, t.resultado_cierre
        from tic.ticket t left join cat.area ad on ad.id = t.area_destino_id
-      where upper(t.codigo) = upper($1)`,
+      where upper(t.codigo) = upper($1)${bloquear ? ' for update of t' : ''}`,
     [codigo],
   );
   return rows[0] ?? null;

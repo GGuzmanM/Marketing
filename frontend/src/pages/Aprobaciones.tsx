@@ -35,7 +35,7 @@ export function Aprobaciones() {
     }
     setOcupado(p.version_id);
     try {
-      const r = await api.post<{ siguienteNivel?: string }>(`/trabajos/${p.codigo}/versiones/${p.version_id}/decision`, { decision, comentario });
+      const r = await api.post<{ siguienteNivel?: string }>(`/trabajos/${p.codigo}/versiones/${p.version_id}/decision`, { decision, comentario, nivel: p.nivel_pendiente });
       avisar(decision === 'aprobado' ? (r.siguienteNivel ? `Aprobado. Pasa a ${r.siguienteNivel}.` : 'Aprobado.') : 'Observación enviada al equipo.');
       cargar();
     } catch (err) {

@@ -1,12 +1,13 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { fechaISO } from '../utils/validacion.js';
 import * as Tickets from '../services/ticket.service.js';
 import { invalido } from '../utils/errores.js';
 
 const id = z.coerce.number().int().positive();
 const opcional = <T extends z.ZodTypeAny>(s: T) =>
   z.preprocess(v => (v === '' || v === undefined ? null : v), s.nullable());
-const fecha = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha no válida.');
+const fecha = fechaISO;
 const prioridad = z.enum(['baja', 'normal', 'alta', 'urgente']);
 
 const esquemaSolicitud = z.object({

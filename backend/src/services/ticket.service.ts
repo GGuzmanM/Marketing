@@ -1,6 +1,7 @@
 import * as Archivo from '../models/archivo.model.js';
 import { bd, conContexto, type Consulta } from '../config/db.js';
 import * as Ticket from '../models/ticket.model.js';
+import { resumenDeSolicitud } from '../models/trabajo.model.js';
 import { obtenerParametro } from '../models/parametro.model.js';
 import { ErrorApp, invalido, noEncontrado, prohibido } from '../utils/errores.js';
 import { huellaToken, nuevoToken } from '../utils/seguridad.js';
@@ -124,6 +125,14 @@ export async function registrarInterno(
 async function validarAreaDestino(c: Consulta, areaId: number) {
   const r = await c.query('select 1 from cat.area where id = $1 and es_marketing and activo', [areaId]);
   if (!r.rows.length) throw invalido('El área que atiende debe ser Marketing o una de sus subáreas.');
+}
+
+/** Una solicitud no se entrega ni se cancela mientras tenga trabajos sin terminar: quedarían sueltos. */
+async function sinTrabajosAbiertos(c: Consulta, ticketId: number, para: string) {
+  const { abiertos } = await resumenDeSolicitud(c, ticketId);
+  if (abiertos > 0) {
+    throw new ErrorApp(409, `Esta solicitud tiene ${abiertos === 1 ? 'un trabajo' : `${abiertos} trabajos`} sin terminar. Termínelo${abiertos === 1 ? '' : 's'} o descártelo${abiertos === 1 ? '' : 's'} antes de ${para}.`, 'trabajos_abiertos');
+  }
 }
 
 async function validarPersona(c: Consulta, personaId: number) {
@@ -267,6 +276,13 @@ export async function ejecutarAccion(u: UsuarioActual, codigo: string, accion: A
       [String(u.id), u.ip ?? '', nota ?? ''],
     );
     await Ticket.actualizar(c, t.id, cambios);
+    if (cambios.confidencial === true && !t.confidencial) {
+      // Lo que nace de una solicitud confidencial también lo es: trabajos y sus actividades
+      await c.query('update flujo.trabajo set confidencial = true where ticket_id = $1 and not confidencial', [t.id]);
+      await c.query(
+        `update ops.actividad set confidencial = true
+          where not confidencial and trabajo_id in (select id from flujo.trabajo where ticket_id = $1)`, [t.id]);
+    }
     if (accion === 'aprobar' || accion === 'rechazar') {
       await Ticket.registrarDecision(c, {
         ticketId: t.id, decision: accion === 'aprobar' ? 'aprobado' : 'rechazado',
@@ -302,6 +318,7 @@ async function calcularCambios(c: Consulta, t: Ticket.TicketDetalle, accion: Acc
       const original = d.codigoOriginal ? await Ticket.buscarPorCodigo(c, d.codigoOriginal) : null;
       if (!original) throw invalido('Indique el código de la solicitud original.');
       if (original.id === t.id) throw invalido('Una solicitud no puede ser duplicado de sí misma.');
+      if (original.estado === 'duplicado') throw invalido(`${original.codigo} también está marcada como duplicada. Indique la solicitud original.`);
       return {
         cambios: { estado: 'duplicado', duplicado_de_id: original.id, cerrado_en: 'now' },
         motivo: `Duplicado de ${original.codigo}`,
@@ -328,6 +345,7 @@ async function calcularCambios(c: Consulta, t: Ticket.TicketDetalle, accion: Acc
       if (!t.asignado_persona_id) throw invalido('Asigne un responsable antes de iniciar la producción.');
       return { cambios: { estado: 'en_produccion' }, motivo: texto(d.motivo) };
     case 'entregar':
+      await sinTrabajosAbiertos(c, t.id, 'entregarla');
       return { cambios: { estado: 'por_validar' }, motivo: texto(d.motivo) ?? 'Entregado al solicitante para su validación' };
     case 'validar': {
       if (!d.resultado) throw invalido('Indique el resultado de la validación.');
@@ -346,6 +364,7 @@ async function calcularCambios(c: Consulta, t: Ticket.TicketDetalle, accion: Acc
         motivo: texto(d.motivo) ?? 'Cerrada sin respuesta del solicitante',
       };
     case 'cancelar':
+      await sinTrabajosAbiertos(c, t.id, 'cancelarla');
       return { cambios: { estado: 'cancelado', cerrado_en: 'now' }, motivo: exigir(d.motivo, 'Indique el motivo de la cancelación.') };
   }
 }
@@ -355,7 +374,7 @@ export async function validarPublico(
   codigo: string, clave: string, resultado: 'conforme' | 'con_observaciones' | 'no_conforme', comentario: string | null, ip: string | null,
 ) {
   return bd().transaccion(async c => {
-    const t = await Ticket.consultaPublica(c, codigo);
+    const t = await Ticket.consultaPublica(c, codigo, true);
     if (!t || !t.clave_validacion_hash || t.clave_validacion_hash !== huellaToken(clave)) {
       throw new ErrorApp(403, 'El enlace de validación no es correcto. Pida a Marketing que registre su respuesta.', 'clave');
     }

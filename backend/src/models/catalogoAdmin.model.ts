@@ -138,3 +138,15 @@ export async function actualizar(c: Consulta, d: DefinicionCatalogo, id: number,
     [id, ...cols.map(k => valores[k])],
   );
 }
+
+/** ¿El área `areaId` está dentro (a cualquier nivel) del área `ancestroId`? Evita ciclos en el árbol de áreas. */
+export async function areaDesciendeDe(c: Consulta, areaId: number, ancestroId: number) {
+  const { rows } = await c.query(
+    `with recursive arriba as (
+       select id, area_padre_id, 1 as nivel from cat.area where id = $1
+       union all
+       select a.id, a.area_padre_id, arriba.nivel + 1 from cat.area a join arriba on a.id = arriba.area_padre_id where arriba.nivel < 50
+     ) select 1 from arriba where id = $2 limit 1`,
+    [areaId, ancestroId]);
+  return rows.length > 0;
+}

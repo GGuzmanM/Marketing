@@ -1,9 +1,10 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { fechaISO } from '../utils/validacion.js';
 import { bd } from '../config/db.js';
 import * as Aud from '../models/auditoria.model.js';
 
-const fecha = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha no válida.');
+const fecha = fechaISO;
 const vacioANulo = (v: unknown) => (v === '' ? undefined : v);
 
 const esquemaFiltros = z.object({
