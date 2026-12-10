@@ -55,6 +55,22 @@ describe('formulario público de solicitudes', () => {
     codigo = r.body.codigo;
   });
 
+  it('el enlace de seguimiento no sale con localhost', async () => {
+    const areas = (await request(app).get('/api/publico/catalogos')).body.areas;
+    const pedido = {
+      solicitanteNombre: 'Persona de prueba', areaId: areas.find((a: { codigo: string }) => a.codigo === 'TI').id,
+      titulo: 'Afiche para la sala', descripcion: 'Necesitamos un afiche para la sala de espera.',
+    };
+    // Entró por localhost (la PC servidor): se le da la dirección de red, nunca localhost
+    const local = await request(app).post('/api/publico/solicitudes').set('Host', 'localhost:5173').send(pedido);
+    expect(local.status).toBe(201);
+    if (local.body.direccion !== null) expect(local.body.direccion).toMatch(/^http:\/\/\d+\.\d+\.\d+\.\d+:\d+$/);
+    // Entró por la dirección de red: el enlace usa esa misma dirección
+    const red = await request(app).post('/api/publico/solicitudes').set('Host', '192.168.0.203:3000').send(pedido);
+    expect(red.status).toBe(201);
+    expect(red.body.direccion).toBeNull();
+  });
+
   it('pide motivo si es urgente y sede si es Recepción', async () => {
     const areas = (await request(app).get('/api/publico/catalogos')).body.areas;
     const rec = areas.find((a: { codigo: string }) => a.codigo === 'REC');

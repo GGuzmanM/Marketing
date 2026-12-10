@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../services/api';
 import { verFechaHora } from '../services/formato';
+import { subirAdjuntosSolicitante } from '../services/subidas';
+import { AdjuntosSolicitante } from '../components/AdjuntosSolicitante';
 import { Campo, EstadoEtiqueta } from '../components/Campo';
 import { Icono } from '../components/Icono';
 import { Pasos } from '../components/Pasos';
@@ -15,6 +17,7 @@ interface Consulta {
   mensaje: string | null;
   resultado: string | null;
   puedeValidar: boolean;
+  puedeResponder: boolean;
   recibidaEn: string;
   actualizadaEn: string;
 }
@@ -30,6 +33,7 @@ export function SolicitudConsulta() {
   const [codigo, setCodigo] = useState(params.get('codigo') ?? '');
   const [resultado, setResultado] = useState<Consulta | null>(null);
   const [error, setError] = useState('');
+  const [respondida, setRespondida] = useState(false);
 
   const buscar = async (valor: string) => {
     setError('');
@@ -49,6 +53,7 @@ export function SolicitudConsulta() {
   const enviar = (e: FormEvent) => {
     e.preventDefault();
     setParams({ codigo: codigo.trim() });
+    setRespondida(false);
     buscar(codigo);
   };
 
@@ -81,11 +86,21 @@ export function SolicitudConsulta() {
               <dt>Recibida</dt><dd>{verFechaHora(resultado.recibidaEn)}</dd>
               <dt>Último cambio</dt><dd>{verFechaHora(resultado.actualizadaEn)}</dd>
             </dl>
+            {respondida && <p className="aviso aviso-ok">Su respuesta llegó a Marketing. Revisarán la solicitud de nuevo.</p>}
             {resultado.mensaje && (
               <p className="aviso aviso-alerta">
                 <strong>Marketing necesita más información:</strong> {resultado.mensaje}
-                <br />Responda a Marketing por el medio habitual (correo, anexo o WhatsApp) indicando su código.
+                {!(resultado.puedeResponder && clave) && (
+                  <>
+                    <br />Para responder aquí mismo, abra el enlace personal que recibió al enviar la solicitud.
+                    También puede responder a Marketing por el medio habitual (correo, anexo o WhatsApp) indicando su código.
+                  </>
+                )}
               </p>
+            )}
+            {resultado.puedeResponder && clave && (
+              <FormularioRespuesta codigo={resultado.codigo} clave={clave}
+                alTerminar={() => { setRespondida(true); buscar(resultado.codigo); }} />
             )}
             {resultado.puedeValidar && clave && (
               <FormularioValidacion codigo={resultado.codigo} clave={clave} alTerminar={() => buscar(resultado.codigo)} />
@@ -98,6 +113,54 @@ export function SolicitudConsulta() {
         <p className="pie-tarjeta"><Link to="/solicitar">Enviar una solicitud nueva</Link></p>
       </div>
     </div>
+  );
+}
+
+/** El solicitante contesta lo que Marketing le preguntó: un texto, una imagen o ambos. */
+function FormularioRespuesta({ codigo, clave, alTerminar }: { codigo: string; clave: string; alTerminar: () => void }) {
+  const [respuesta, setRespuesta] = useState('');
+  const [adjuntos, setAdjuntos] = useState<File[]>([]);
+  /** Imágenes que ya llegaron en un intento anterior (si después falló el envío del texto) */
+  const [yaAdjuntados, setYaAdjuntados] = useState(0);
+  const [error, setError] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const hayTexto = respuesta.trim().length >= 3;
+
+  const enviar = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setEnviando(true);
+    try {
+      // Primero las imágenes: si alguna no llega, la respuesta no se da por enviada y se puede reintentar
+      const fallidos = await subirAdjuntosSolicitante(codigo, clave, adjuntos);
+      setYaAdjuntados(n => n + adjuntos.length - fallidos.length);
+      setAdjuntos(fallidos.map(f => f.archivo));
+      if (fallidos.length) {
+        setError(`No se pudo adjuntar ${fallidos.map(f => `"${f.archivo.name}" (${f.motivo})`).join(', ')}. Quítelo o intente de nuevo.`);
+        return;
+      }
+      await api.post(`/publico/solicitudes/${codigo}/respuesta`, { clave, respuesta });
+      alTerminar();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setEnviando(false);
+    }
+  };
+
+  return (
+    <form className="formulario-accion" onSubmit={enviar}>
+      <h2>Responder a Marketing</h2>
+      {error && <p className="aviso aviso-error">{error}</p>}
+      <Campo etiqueta="Su respuesta" ayuda="Puede escribir, adjuntar una imagen o las dos cosas.">
+        <textarea rows={4} value={respuesta} onChange={e => setRespuesta(e.target.value)} maxLength={2000} />
+      </Campo>
+      <AdjuntosSolicitante titulo="Imagen o archivo (opcional)" archivos={adjuntos} alCambiar={setAdjuntos} deshabilitado={enviando} />
+      {yaAdjuntados > 0 && <p className="tenue">{yaAdjuntados === 1 ? 'Ya se adjuntó un archivo.' : `Ya se adjuntaron ${yaAdjuntados} archivos.`} Falta enviar la respuesta.</p>}
+      <div className="acciones">
+        <button className="boton" disabled={enviando || (!hayTexto && !adjuntos.length && !yaAdjuntados)}>{enviando ? 'Enviando…' : 'Enviar respuesta'}</button>
+      </div>
+    </form>
   );
 }
 

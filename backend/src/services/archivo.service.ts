@@ -1,5 +1,5 @@
 import { createWriteStream, promises as fs } from 'node:fs';
-import { createHash, type Hash } from 'node:crypto';
+import { createHash, randomUUID, type Hash } from 'node:crypto';
 import path from 'node:path';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -13,8 +13,9 @@ import * as Evento from '../models/eventoSeguridad.model.js';
 import * as Trabajos from './trabajo.service.js';
 import * as Tickets from './ticket.service.js';
 import { ErrorApp, invalido, noEncontrado, prohibido } from '../utils/errores.js';
+import { huellaToken } from '../utils/seguridad.js';
 import {
-  CARPETA_PAPELERA, CARPETA_VISTAS, claseDe, conMiniatura, existe, extensionBloqueada, limpiar, mimeDe, partirNombre,
+  CARPETA_PAPELERA, CARPETA_SUBIDAS, CARPETA_VISTAS, claseDe, conMiniatura, existe, extensionBloqueada, firmaValida, limpiar, mimeDe, partirNombre,
   probarAlmacen, raizAlmacen, rutaAbsoluta, sha256, type EstadoAlmacen,
 } from '../utils/almacen.js';
 
@@ -320,6 +321,8 @@ export async function terminarSubida(u: Usuario, uuid: string) {
 async function generarMiniatura(raiz: string, id: number, uuid: string, extension: string, relativa: string) {
   if (!conMiniatura(extension)) return;
   const sharp = (await import('sharp')).default;
+  // Sin esto la librería deja abierto el original un rato y en Windows no se puede mover ni quitar enseguida
+  sharp.cache({ files: 0 });
   const destino = `${CARPETA_VISTAS}/${uuid.slice(0, 2)}/${uuid}.webp`;
   const imagen = sharp(rutaAbsoluta(raiz, relativa), { failOn: 'none' });
   const datos = await imagen.metadata();
@@ -327,6 +330,114 @@ async function generarMiniatura(raiz: string, id: number, uuid: string, extensio
   await imagen.rotate().resize({ width: 720, height: 720, fit: 'inside', withoutEnlargement: true })
     .webp({ quality: 78 }).toFile(rutaAbsoluta(raiz, destino));
   await A.actualizar(bd(), id, { miniatura_ruta: destino, ancho_px: datos.width ?? null, alto_px: datos.height ?? null });
+}
+
+// ---------------------------------------------------------------------
+// Adjuntos del solicitante (sin sesión): una imagen de referencia al pedir o al responder
+// ---------------------------------------------------------------------
+/** Límites de lo que puede adjuntar quien no tiene cuenta: solo imágenes o PDF, livianos y pocos. */
+export const ADJUNTO_SOLICITANTE = {
+  extensiones: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'pdf'],
+  maximoBytes: 10 * 1024 * 1024,
+  maximoPorSolicitud: 10,
+  /** Mientras Marketing todavía no empieza a trabajar la solicitud */
+  estados: ['nuevo', 'por_aprobar', 'requiere_info'] as Ticket.EstadoTicket[],
+};
+
+/** La solicitud, si quien adjunta trae su enlace personal y todavía se le puede agregar algo. */
+async function solicitudParaAdjuntar(c: Consulta, codigo: string, clave: string, bloquear: boolean) {
+  const t = await Ticket.consultaPublica(c, codigo, bloquear);
+  if (!t || !t.clave_validacion_hash || t.clave_validacion_hash !== huellaToken(clave)) {
+    throw new ErrorApp(403, 'El enlace personal no es correcto. Envíe el archivo a Marketing por el medio habitual.', 'clave');
+  }
+  if (!ADJUNTO_SOLICITANTE.estados.includes(t.estado)) {
+    throw conflicto('Esta solicitud ya no admite archivos del solicitante. Envíelos a Marketing por el medio habitual.');
+  }
+  if (await A.contarDeSolicitante(c, t.id) >= ADJUNTO_SOLICITANTE.maximoPorSolicitud) {
+    throw conflicto(`Una solicitud admite hasta ${ADJUNTO_SOLICITANTE.maximoPorSolicitud} archivos del solicitante.`, 'limite');
+  }
+  return t;
+}
+
+/**
+ * Guarda una imagen (o PDF) que el solicitante adjunta a su solicitud. Llega en una sola petición,
+ * se comprueba que sea lo que dice ser y queda junto a los demás adjuntos de la solicitud.
+ */
+export async function guardarAdjuntoSolicitante(
+  d: { codigo: string; clave: string; nombre: string; declarado: number | null; ip: string | null }, flujo: Readable,
+) {
+  const maximo = ADJUNTO_SOLICITANTE.maximoBytes;
+  const muyGrande = () => new ErrorApp(413, `Cada archivo puede pesar hasta ${maximo / 1024 / 1024} MB.`, 'datos_invalidos');
+  const original = path.basename(d.nombre.replace(/\\/g, '/')).trim().slice(0, 200);
+  const { nombre, extension } = partirNombre(original);
+  if (!original) throw invalido('El archivo no tiene nombre.');
+  if (!ADJUNTO_SOLICITANTE.extensiones.includes(extension)) throw invalido('Solo se pueden adjuntar imágenes (JPG, PNG, WEBP o GIF) o un PDF.');
+  if (d.declarado !== null && d.declarado > maximo) throw muyGrande();
+  await solicitudParaAdjuntar(bd(), d.codigo, d.clave, false);
+  await exigirAlmacen();
+  const { almacen, raiz } = await ubicacion();
+
+  // 1. Se recibe en la carpeta de espera, contando lo que llega
+  const parte = rutaAbsoluta(raiz, `${CARPETA_SUBIDAS}/solicitante-${randomUUID()}.parte`);
+  const descartar = () => fs.unlink(parte).catch(() => {});
+  const huella = createHash('sha256');
+  let inicio = Buffer.alloc(0);
+  let llegado = 0;
+  let exceso = false;
+  const contador = new Transform({
+    transform(trozo: Buffer, _codificacion, listo) {
+      if (exceso) return listo();
+      llegado += trozo.length;
+      if (llegado > maximo) { exceso = true; return listo(); }
+      if (inicio.length < 16) inicio = Buffer.concat([inicio, trozo.subarray(0, 16 - inicio.length)]);
+      huella.update(trozo);
+      listo(null, trozo);
+    },
+  });
+  try {
+    await fs.mkdir(path.dirname(parte), { recursive: true });
+    await pipeline(flujo, contador, createWriteStream(parte));
+  } catch (e) {
+    await descartar();
+    throw traducir(e);
+  }
+  if (exceso || !llegado || !firmaValida(extension, inicio)) {
+    await descartar();
+    throw exceso ? muyGrande()
+      : invalido(llegado ? 'El archivo no es una imagen ni un PDF válido.' : 'El archivo está vacío.');
+  }
+
+  // 2. Pasa a la carpeta de la solicitud y queda adjunto
+  let final = '';
+  let relativa = '';
+  let nuevo: { id: number; uuid: string };
+  try {
+    nuevo = await conContexto({ ip: d.ip, motivo: 'Archivo adjuntado por el solicitante' }, async c => {
+      const t = await solicitudParaAdjuntar(c, d.codigo, d.clave, true);
+      const carpeta = `Solicitudes/${t.codigo.split('-')[1]}/${t.codigo}`;
+      for (let n = 1; ; n++) {
+        relativa = `${carpeta}/${t.codigo}_${nombre}${n > 1 ? `-${n}` : ''}.${extension}`;
+        if (!(await A.rutaOcupada(c, almacen.id, relativa)) && !(await existe(rutaAbsoluta(raiz, relativa)))) break;
+      }
+      const destino = rutaAbsoluta(raiz, relativa);
+      await fs.mkdir(path.dirname(destino), { recursive: true });
+      await fs.rename(parte, destino);
+      final = destino;
+      const a = await A.crearDisponible(c, {
+        almacenId: almacen.id, ruta: relativa, nombreOriginal: original, extension, mime: mimeDe(extension), tamano: llegado,
+        hash: huella.digest('hex'), metadatos: { destino: { tipo: 'ticket', ticket: t.codigo }, origen: 'solicitante' },
+      });
+      await A.vincularTicket(c, t.id, a.id);
+      return a;
+    });
+  } catch (e) {
+    // Si la base no lo aceptó, no queda un archivo suelto en la carpeta
+    if (final) await fs.unlink(final).catch(() => {});
+    await descartar();
+    throw traducir(e);
+  }
+  await generarMiniatura(raiz, nuevo.id, nuevo.uuid, extension, relativa).catch(e => console.error('[archivos] miniatura', e));
+  return { nombre: original, tamano_bytes: llegado };
 }
 
 /** Borra las partes de subidas que nadie retomó en dos días. */

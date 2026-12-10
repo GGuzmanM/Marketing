@@ -75,6 +75,20 @@ export function claseDe(extension: string): Clase {
 /** Formatos de los que se genera miniatura. */
 export const conMiniatura = (extension: string) => ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'tif', 'tiff'].includes(extension);
 
+/** ¿El contenido empieza como corresponde a su extensión? (lo que llega sin sesión no se acepta solo por el nombre) */
+export function firmaValida(extension: string, inicio: Buffer) {
+  const empieza = (...bytes: number[]) => bytes.every((v, i) => inicio[i] === v);
+  const texto = (desde: number, hasta: number) => inicio.subarray(desde, hasta).toString('latin1');
+  switch (extension) {
+    case 'jpg': case 'jpeg': return empieza(0xff, 0xd8, 0xff);
+    case 'png': return empieza(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+    case 'gif': return texto(0, 4) === 'GIF8';
+    case 'webp': return texto(0, 4) === 'RIFF' && texto(8, 12) === 'WEBP';
+    case 'pdf': return texto(0, 5) === '%PDF-';
+    default: return false;
+  }
+}
+
 export function sha256(archivo: string) {
   return new Promise<string>((resolver, rechazar) => {
     const huella = createHash('sha256');

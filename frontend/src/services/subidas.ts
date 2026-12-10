@@ -93,3 +93,38 @@ export function verTamano(bytes: number) {
 
 export const urlArchivo = (uuid: string, descargar = false) => `/api/archivos/${uuid}${descargar ? '?descargar=1' : ''}`;
 export const urlMiniatura = (uuid: string) => `/api/archivos/${uuid}/miniatura`;
+
+// ---- Lo que adjunta quien pide, sin cuenta (los mismos límites que revisa el servidor) ----
+export const ADJUNTO_SOLICITANTE = {
+  extensiones: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'pdf'],
+  maximoBytes: 10 * 1024 * 1024,
+  /** Cuántos se pueden elegir en un mismo envío */
+  porEnvio: 5,
+};
+
+/** Envía una imagen de referencia a la solicitud. La clave del enlace personal viaja en una cabecera, no en la dirección. */
+export async function subirAdjuntoSolicitante(codigo: string, clave: string, archivo: File) {
+  let r: Response;
+  try {
+    r = await fetch(`/api/publico/solicitudes/${encodeURIComponent(codigo)}/adjuntos`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Clave': clave, 'X-Nombre': encodeURIComponent(archivo.name) },
+      body: archivo,
+    });
+  } catch {
+    throw new ErrorApi(0, 'No hay conexión con el sistema. Revise la red e intente de nuevo.');
+  }
+  const datos = await r.json().catch(() => ({}));
+  if (!r.ok) throw new ErrorApi(r.status, datos.mensaje ?? 'No se pudo adjuntar el archivo.', datos.error);
+}
+
+/** Envía varios, uno tras otro. Devuelve los que no se pudieron adjuntar, con el motivo. */
+export async function subirAdjuntosSolicitante(codigo: string, clave: string, archivos: File[]) {
+  const fallidos: { archivo: File; motivo: string }[] = [];
+  for (const archivo of archivos) {
+    try { await subirAdjuntoSolicitante(codigo, clave, archivo); }
+    catch (e) { fallidos.push({ archivo, motivo: (e as Error).message }); }
+  }
+  return fallidos;
+}

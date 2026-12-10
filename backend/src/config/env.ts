@@ -19,6 +19,8 @@ export const env = {
   dbLocalDir: process.env.DB_LOCAL_DIR ?? path.join(RAIZ, 'datos_locales', 'pg'),
   cookieSegura: process.env.COOKIE_SEGURA === 'true',
   trustProxy: Number(process.env.TRUST_PROXY ?? 0),
+  // Dirección con la que la gente abre el sistema (ej. http://192.168.0.203:3000). Vacío = se deduce sola
+  urlPublica: (process.env.URL_PUBLICA ?? '').trim().replace(/\/+$/, ''),
   // Rangos de la red de la empresa que pueden usar el formulario sin sesión (vacío = todos)
   redInterna: (process.env.RED_INTERNA ?? '').split(',').map(r => r.trim()).filter(Boolean),
   // Dónde está, vista desde este servidor, la carpeta "Sistema" de la NAS (ej. \\192.168.0.100\mktg\Sistema).

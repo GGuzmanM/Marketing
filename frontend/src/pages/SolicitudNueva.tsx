@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { api, ErrorApi, type Catalogos } from '../services/api';
+import { subirAdjuntosSolicitante } from '../services/subidas';
+import { AdjuntosSolicitante } from '../components/AdjuntosSolicitante';
 import { Campo } from '../components/Campo';
 import { Icono } from '../components/Icono';
 
@@ -22,6 +24,10 @@ export function SolicitudNueva() {
   const [enviando, setEnviando] = useState(false);
   const [codigo, setCodigo] = useState('');
   const [clave, setClave] = useState('');
+  const [direccion, setDireccion] = useState('');
+  const [adjuntos, setAdjuntos] = useState<File[]>([]);
+  /** Qué pasó con los adjuntos al enviar: cuántos llegaron y cuáles no */
+  const [envioAdjuntos, setEnvioAdjuntos] = useState<{ enviados: number; fallidos: string[] } | null>(null);
   const [copiado, setCopiado] = useState(false);
 
   useEffect(() => {
@@ -45,13 +51,19 @@ export function SolicitudNueva() {
     setErrores({});
     setEnviando(true);
     try {
-      const r = await api.post<{ codigo: string; clave: string }>('/publico/solicitudes', {
+      const r = await api.post<{ codigo: string; clave: string; direccion: string | null }>('/publico/solicitudes', {
         ...datos,
         sedeId: esRecepcion ? datos.sedeId : '',
         motivoUrgencia: datos.prioridad === 'urgente' ? datos.motivoUrgencia : '',
       });
+      // La solicitud ya quedó registrada; las imágenes se le adjuntan enseguida con su enlace personal
+      if (adjuntos.length) {
+        const fallidos = await subirAdjuntosSolicitante(r.codigo, r.clave, adjuntos);
+        setEnvioAdjuntos({ enviados: adjuntos.length - fallidos.length, fallidos: fallidos.map(f => `${f.archivo.name}: ${f.motivo}`) });
+      }
       setCodigo(r.codigo);
       setClave(r.clave);
+      setDireccion(r.direccion ?? '');
     } catch (err) {
       const ea = err as ErrorApi;
       if (ea.campos) setErrores(Object.fromEntries(ea.campos.map(c => [c.campo, c.mensaje])));
@@ -62,7 +74,9 @@ export function SolicitudNueva() {
   };
 
   if (codigo) {
-    const enlace = `${location.origin}/consultar?codigo=${codigo}&clave=${encodeURIComponent(clave)}`;
+    const ruta = `/consultar?codigo=${codigo}&clave=${encodeURIComponent(clave)}`;
+    // El enlace que se guarda o comparte usa la dirección de red, no "localhost"
+    const enlace = `${direccion || location.origin}${ruta}`;
     const copiar = async () => {
       try { await navigator.clipboard.writeText(enlace); setCopiado(true); } catch { setCopiado(false); }
     };
@@ -74,6 +88,18 @@ export function SolicitudNueva() {
           <p>Guarde este código para consultar cómo va su pedido:</p>
           <p className="codigo-grande">{codigo}</p>
           <p className="tenue">Marketing revisará la solicitud y le avisará si necesita más información.</p>
+          {envioAdjuntos && envioAdjuntos.enviados > 0 && (
+            <p className="aviso aviso-ok">
+              {envioAdjuntos.enviados === 1 ? 'Se adjuntó su archivo de referencia.' : `Se adjuntaron sus ${envioAdjuntos.enviados} archivos de referencia.`}
+            </p>
+          )}
+          {envioAdjuntos && envioAdjuntos.fallidos.length > 0 && (
+            <div className="aviso aviso-alerta">
+              <strong>La solicitud se envió, pero no se pudo adjuntar:</strong>
+              <ul className="lista-simple">{envioAdjuntos.fallidos.map(f => <li key={f}>{f}</li>)}</ul>
+              Envíelo a Marketing por el medio habitual indicando su código.
+            </div>
+          )}
           <div className="aviso">
             <strong>Guarde también este enlace personal.</strong> Con él verá el avance y, cuando le entreguen el trabajo,
             podrá dar su conformidad. No lo comparta.
@@ -81,8 +107,8 @@ export function SolicitudNueva() {
             <button type="button" className="boton-texto" onClick={copiar}>{copiado ? '✓ Enlace copiado' : 'Copiar enlace'}</button>
           </div>
           <div className="acciones">
-            <a className="boton" href={enlace}>Ver estado</a>
-            <button className="boton boton-secundario" onClick={() => { setDatos(VACIO); setCodigo(''); setClave(''); setCopiado(false); }}>Enviar otra</button>
+            <a className="boton" href={ruta}>Ver estado</a>
+            <button className="boton boton-secundario" onClick={() => { setDatos(VACIO); setCodigo(''); setClave(''); setCopiado(false); setAdjuntos([]); setEnvioAdjuntos(null); }}>Enviar otra</button>
           </div>
         </div>
       </div>
@@ -143,6 +169,8 @@ export function SolicitudNueva() {
           <Campo etiqueta="Descripción" obligatorio ayuda="Para qué es, qué debe decir, medidas o formato si los conoce." error={errores.descripcion}>
             <textarea rows={5} value={datos.descripcion} onChange={cambiar('descripcion')} maxLength={5000} />
           </Campo>
+          <AdjuntosSolicitante titulo="Imagen de referencia (opcional)" archivos={adjuntos} alCambiar={setAdjuntos} deshabilitado={enviando}
+            ayuda="Un ejemplo, un boceto o una foto que ayude a entender lo que necesita." />
           <div className="fila">
             <Campo etiqueta="Tipo de pieza" ayuda="Si no sabe, déjelo en blanco." error={errores.tipoPiezaId}>
               <select value={datos.tipoPiezaId} onChange={cambiar('tipoPiezaId')}>

@@ -310,6 +310,125 @@ describe('adjuntos de una solicitud', () => {
   });
 });
 
+describe('lo que adjunta y responde el solicitante (sin cuenta)', () => {
+  let codigo = '';
+  let clave = '';
+  const adjuntar = (nombre: string, contenido: Buffer, conClave = clave, cod = codigo) =>
+    request(app).post(`/api/publico/solicitudes/${cod}/adjuntos`)
+      .set('Content-Type', 'application/octet-stream').set('X-Clave', conClave).set('X-Nombre', encodeURIComponent(nombre)).send(contenido);
+  const responder = (cuerpo: object) => request(app).post(`/api/publico/solicitudes/${codigo}/respuesta`).send(cuerpo);
+  const consulta = async () => (await request(app).get(`/api/publico/solicitudes/${codigo}`)).body;
+
+  it('al enviar la solicitud puede adjuntar una imagen de referencia', async () => {
+    const r = await request(app).post('/api/publico/solicitudes').send({
+      solicitanteNombre: 'Rosa de Admisión', areaId: areas.find(a => a.codigo === 'CONT')!.id,
+      titulo: 'Afiche de campaña de invierno', descripcion: 'Necesitamos un afiche como el de la referencia adjunta.',
+    });
+    expect(r.status).toBe(201);
+    ({ codigo, clave } = r.body);
+    const subida = await adjuntar('Referencia Afiche.png', await imagen('#3366aa'));
+    expect(subida.status).toBe(201);
+    expect(subida.body.nombre).toBe('Referencia Afiche.png');
+    expect(existsSync(enDisco('Solicitudes', String(ANIO), codigo, `${codigo}_referencia-afiche.png`))).toBe(true);
+    expect(readdirSync(enDisco('_subiendo')).filter(n => n.startsWith('solicitante-'))).toEqual([]);
+
+    // Marketing la ve entre los adjuntos, con miniatura y a nombre del solicitante
+    const d = (await sesiones.coord.get(`/api/tickets/${codigo}`)).body;
+    expect(d.archivos).toHaveLength(1);
+    expect(d.archivos[0]).toMatchObject({ nombre: 'Referencia Afiche.png', subido_por: 'Solicitante', tiene_miniatura: true });
+    expect((await sesiones.coord.get(`/api/archivos/${d.archivos[0].uuid}`)).status).toBe(200);
+    // Sin sesión nadie puede abrir el archivo
+    expect((await request(app).get(`/api/archivos/${d.archivos[0].uuid}`)).status).toBe(401);
+  });
+
+  it('solo acepta imágenes o PDF de verdad, livianos, y con el enlace personal', async () => {
+    const png = await imagen('#aa3333');
+    expect((await adjuntar('foto.png', png, 'clave-que-no-es-la-suya')).status).toBe(403);
+    expect((await adjuntar('foto.png', png, clave, 'TK-2026-09999')).status).toBe(403);
+    expect((await request(app).post(`/api/publico/solicitudes/${codigo}/adjuntos`).set('X-Nombre', 'foto.png').send(png)).status).toBe(400);
+    expect((await adjuntar('programa.exe', png)).status).toBe(400);
+    expect((await adjuntar('pagina.html', Buffer.from('<script>alert(1)</script>'))).status).toBe(400);
+    expect((await adjuntar('dibujo.svg', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'))).status).toBe(400);
+    // Un programa disfrazado de imagen: el contenido no corresponde a la extensión
+    const disfrazado = await adjuntar('foto.png', Buffer.from('MZ esto no es una imagen'));
+    expect(disfrazado.status).toBe(400);
+    expect(disfrazado.body.mensaje).toMatch(/no es una imagen/);
+    expect((await adjuntar('vacio.png', Buffer.alloc(0))).status).toBe(400);
+    const pesado = await adjuntar('pesado.png', Buffer.concat([png, Buffer.alloc(10 * 1024 * 1024)]));
+    expect(pesado.status).toBe(413);
+    expect((await adjuntar('../../fuera.png', png)).status).toBe(201);
+    expect(existsSync(enDisco('Solicitudes', String(ANIO), codigo, `${codigo}_fuera.png`))).toBe(true);
+    expect((await adjuntar('documento.pdf', Buffer.from('%PDF-1.4\n%prueba\n'))).status).toBe(201);
+    // Nada de lo rechazado quedó guardado
+    expect((await sesiones.coord.get(`/api/tickets/${codigo}`)).body.archivos).toHaveLength(3);
+    expect(readdirSync(enDisco('_subiendo')).filter(n => n.startsWith('solicitante-'))).toEqual([]);
+  });
+
+  it('responde con texto e imagen cuando Marketing le pide más información', async () => {
+    // Todavía nadie le pidió nada: no hay qué responder
+    expect((await consulta()).puedeResponder).toBe(false);
+    expect((await responder({ clave, respuesta: 'Aquí va la información' })).status).toBe(409);
+
+    expect((await sesiones.coord.post(`/api/tickets/${codigo}/acciones/pedir_info`).send({ motivo: '¿Qué medidas debe tener el afiche?' })).status).toBe(200);
+    const c = await consulta();
+    expect(c).toMatchObject({ estado: 'requiere_info', puedeResponder: true, mensaje: '¿Qué medidas debe tener el afiche?' });
+
+    expect((await responder({ clave: 'otra-clave-cualquiera', respuesta: 'Soy otra persona' })).status).toBe(403);
+    // Sin texto y sin adjuntar nada nuevo no hay respuesta (lo adjuntado antes de la pregunta no cuenta)
+    expect((await responder({ clave })).status).toBe(400);
+    expect((await responder({ clave, respuesta: '  ' })).status).toBe(400);
+
+    expect((await adjuntar('medidas.jpg', await sharp({ create: { width: 300, height: 200, channels: 3, background: '#eeeeee' } }).jpeg().toBuffer())).status).toBe(201);
+    const r = await responder({ clave, respuesta: 'Tamaño A3, vertical. Adjunto el boceto.' });
+    expect(r.status).toBe(200);
+    expect(r.body.estado).toBe('por_aprobar');
+    expect(await consulta()).toMatchObject({ estado: 'por_aprobar', puedeResponder: false, mensaje: null });
+
+    const d = (await sesiones.coord.get(`/api/tickets/${codigo}`)).body;
+    expect(d.historial.at(-1).motivo).toBe('Respuesta del solicitante desde su enlace: Tamaño A3, vertical. Adjunto el boceto. (adjuntó un archivo)');
+    expect(d.historial.at(-1).usuario).toBeNull();
+    expect(d.archivos).toHaveLength(4);
+    // Ya respondida, no se responde dos veces
+    expect((await responder({ clave, respuesta: 'Otra vez' })).status).toBe(409);
+  });
+
+  it('puede responder solo con una imagen, sin escribir nada', async () => {
+    await sesiones.coord.post(`/api/tickets/${codigo}/acciones/pedir_info`).send({ motivo: 'Falta el logo de la campaña.' });
+    expect((await adjuntar('logo.webp', await sharp({ create: { width: 200, height: 200, channels: 3, background: '#00aa88' } }).webp().toBuffer())).status).toBe(201);
+    const r = await responder({ clave });
+    expect(r.status).toBe(200);
+    const d = (await sesiones.coord.get(`/api/tickets/${codigo}`)).body;
+    expect(d.historial.at(-1).motivo).toBe('Respuesta del solicitante desde su enlace (adjuntó un archivo)');
+  });
+
+  it('tiene un tope de archivos y deja de aceptar cuando Marketing ya tomó la solicitud', async () => {
+    const png = await imagen('#555555', 200);
+    for (let n = 6; n <= 10; n++) expect((await adjuntar(`extra-${n}.png`, png)).status).toBe(201);
+    const tope = await adjuntar('una-mas.png', png);
+    expect(tope.status).toBe(409);
+    expect(tope.body.mensaje).toMatch(/hasta 10 archivos/);
+    // Marketing puede quitar uno (pasa a la papelera) y entonces el solicitante puede adjuntar otro
+    const quitar = async (nombre: string) => {
+      const a = (await sesiones.coord.get(`/api/tickets/${codigo}`)).body.archivos.find((x: any) => x.nombre === nombre);
+      return sesiones.coord.delete(`/api/archivos/${a.uuid}`);
+    };
+    expect((await quitar('extra-6.png')).status).toBe(200);
+    expect((await adjuntar('reemplazo.jpg', await sharp({ create: { width: 300, height: 200, channels: 3, background: '#113355' } }).jpeg().toBuffer())).status).toBe(201);
+    // Recién guardado y con su miniatura hecha, se puede quitar enseguida (el archivo no queda bloqueado)
+    expect((await quitar('reemplazo.jpg')).status).toBe(200);
+    expect((await sesiones.coord.get(`/api/tickets/${codigo}`)).body.archivos).toHaveLength(9);
+
+    const otra = await request(app).post('/api/publico/solicitudes').send({
+      solicitanteNombre: 'Rosa de Admisión', areaId: areas.find(a => a.codigo === 'CONT')!.id,
+      titulo: 'Volante para la feria', descripcion: 'Un volante sencillo para repartir en la feria.',
+    });
+    expect((await sesiones.coord.post(`/api/tickets/${otra.body.codigo}/acciones/aprobar`).send({ areaDestinoId: areas.find(a => a.codigo === 'MKT_DIS')!.id })).status).toBe(200);
+    const tarde = await adjuntar('tarde.png', png, otra.body.clave, otra.body.codigo);
+    expect(tarde.status).toBe(409);
+    expect(tarde.body.mensaje).toMatch(/ya no admite/);
+  });
+});
+
 describe('limpieza', () => {
   it('una evidencia recién subida no se toca aunque todavía no respalde una decisión', async () => {
     const c = await nuevoDiseno('Pieza con evidencia pendiente');

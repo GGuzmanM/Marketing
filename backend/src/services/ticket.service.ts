@@ -160,6 +160,8 @@ export async function consultarPublico(codigo: string) {
     mensaje: t.estado === 'requiere_info' ? await Ticket.ultimoMotivo(db, t.id, 'requiere_info') : null,
     resultado: t.resultado_cierre,
     puedeValidar: t.estado === 'por_validar' && !!t.clave_validacion_hash,
+    // Con su enlace personal, el solicitante contesta aquí mismo lo que Marketing le preguntó
+    puedeResponder: t.estado === 'requiere_info' && !!t.clave_validacion_hash,
     recibidaEn: t.creado_en,
     actualizadaEn: t.actualizado_en,
   };
@@ -188,7 +190,8 @@ export async function detalle(u: UsuarioActual, codigo: string) {
     ...t,
     estadoNombre: ESTADOS[t.estado],
     historial: await Ticket.historial(db, t.id),
-    archivos: await Archivo.deTicket(db, t.id),
+    // Lo que adjuntó quien pidió (sin cuenta) se muestra como del solicitante
+    archivos: (await Archivo.deTicket(db, t.id)).map(a => (a.subido_por_usuario_id === null ? { ...a, subido_por: 'Solicitante' } : a)),
     puedeAdjuntar: u.permisos.includes('archivo.subir') && !FINALES.includes(t.estado),
     acciones: accionesDisponibles(u, t, !!delegacion),
   };
@@ -390,5 +393,31 @@ export async function validarPublico(
       ? { estado: 'en_produccion' }
       : { estado: 'cerrado', resultado_cierre: resultado, cerrado_en: 'now' });
     return { estado: resultado === 'no_conforme' ? 'en_produccion' : 'cerrado' };
+  });
+}
+
+/**
+ * El solicitante contesta, desde su enlace, la información que Marketing le pidió: un texto,
+ * una imagen adjunta o ambos. La solicitud vuelve a la bandeja de Marketing con la respuesta en el historial.
+ */
+export async function responderPublico(codigo: string, clave: string, respuesta: string | null, ip: string | null) {
+  return bd().transaccion(async c => {
+    const t = await Ticket.consultaPublica(c, codigo, true);
+    if (!t || !t.clave_validacion_hash || t.clave_validacion_hash !== huellaToken(clave)) {
+      throw new ErrorApp(403, 'El enlace personal no es correcto. Responda a Marketing por el medio habitual.', 'clave');
+    }
+    if (t.estado !== 'requiere_info') throw new ErrorApp(409, 'Esta solicitud no está esperando información.', 'estado');
+    const dicho = texto(respuesta);
+    const adjuntos = await Archivo.contarDeSolicitante(c, t.id, await Ticket.ultimoCambioA(c, t.id, 'requiere_info'));
+    if (!adjuntos && (!dicho || dicho.length < 3)) throw invalido('Escriba su respuesta o adjunte una imagen.');
+    const motivo = ['Respuesta del solicitante desde su enlace', dicho].filter(Boolean).join(': ')
+      + (adjuntos ? ` (adjuntó ${adjuntos === 1 ? 'un archivo' : `${adjuntos} archivos`})` : '');
+    await c.query(
+      `select set_config('app.usuario_id', '', true), set_config('app.ip', $1, true), set_config('app.motivo', $2, true)`,
+      [ip ?? '', motivo],
+    );
+    const estado = await estadoInicial(c);
+    await Ticket.actualizar(c, t.id, { estado });
+    return { estado };
   });
 }

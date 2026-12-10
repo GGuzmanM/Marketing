@@ -224,3 +224,14 @@ export async function registrarDecision(
     [d.ticketId, d.decision, d.aprobadorPersonaId, d.comentario, d.delegacionId],
   );
 }
+
+/** Cuándo pasó la solicitud por última vez a un estado (null si nunca). */
+export async function ultimoCambioA(c: Consulta, ticketId: number, estado: EstadoTicket) {
+  const { rows } = await c.query<{ ocurrido_en: Date }>(
+    `select ocurrido_en from flujo.historial_estado
+      where entidad = 'ticket' and entidad_id = $1 and estado_nuevo = $2
+      order by ocurrido_en desc, id desc limit 1`,
+    [ticketId, estado],
+  );
+  return rows[0]?.ocurrido_en ?? null;
+}

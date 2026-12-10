@@ -55,6 +55,30 @@ export async function crearSubida(c: Consulta, d: {
   return rows[0];
 }
 
+/** Archivo que ya está completo en su carpeta (lo que adjunta el solicitante llega en una sola petición). */
+export async function crearDisponible(c: Consulta, d: {
+  almacenId: number; ruta: string; nombreOriginal: string; extension: string; mime: string; tamano: number; hash: string; metadatos: object;
+}) {
+  const { rows } = await c.query<{ id: number; uuid: string }>(
+    `insert into dam.archivo (almacen_id, ruta_relativa, nombre_original, extension, mime, tamano_bytes, hash_sha256, estado, metadatos)
+     values ($1, $2, $3, $4, $5, $6, $7, 'disponible', $8::jsonb)
+     returning id, uuid`,
+    [d.almacenId, d.ruta, d.nombreOriginal, d.extension, d.mime, d.tamano, d.hash, JSON.stringify(d.metadatos)],
+  );
+  return rows[0];
+}
+
+/** Cuántos archivos adjuntó el solicitante (sin cuenta) a una solicitud; `desde` = solo los posteriores a ese momento. */
+export async function contarDeSolicitante(c: Consulta, ticketId: number, desde: Date | null = null) {
+  const { rows } = await c.query<{ total: number }>(
+    `select count(*)::int as total from tic.ticket_archivo ta
+       join dam.archivo a on a.id = ta.archivo_id and a.estado = 'disponible' and a.creado_por is null
+      where ta.ticket_id = $1 and ($2::timestamptz is null or ta.creado_en >= $2)`,
+    [ticketId, desde],
+  );
+  return rows[0].total;
+}
+
 export async function actualizar(c: Consulta, id: number, cambios: Partial<{
   ruta_relativa: string; hash_sha256: string; estado: EstadoArchivo; ancho_px: number | null; alto_px: number | null;
   miniatura_ruta: string | null; eliminado: boolean;

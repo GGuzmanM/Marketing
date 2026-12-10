@@ -2,7 +2,9 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { fechaISO } from '../utils/validacion.js';
 import * as Tickets from '../services/ticket.service.js';
+import * as Archivos from '../services/archivo.service.js';
 import { invalido } from '../utils/errores.js';
+import { direccionPublica } from '../utils/direccion.js';
 
 const id = z.coerce.number().int().positive();
 const opcional = <T extends z.ZodTypeAny>(s: T) =>
@@ -65,6 +67,20 @@ const esquemaValidacionPublica = z.object({
   comentario: opcional(z.string().trim().max(2000)),
 });
 
+const clavePersonal = z.string({ error: 'Falta el enlace personal.' }).trim().min(10).max(100);
+
+const esquemaRespuestaPublica = z.object({
+  clave: clavePersonal,
+  respuesta: opcional(z.string().trim().max(2000)),
+});
+
+const esquemaAdjuntoPublico = z.object({
+  codigo: esquemaCodigo,
+  clave: clavePersonal,
+  nombre: z.string().trim().min(1, 'El archivo no tiene nombre.').max(255),
+  declarado: opcional(z.coerce.number().int().nonnegative()),
+});
+
 /** Datos del usuario con sesión que necesita el servicio. */
 const actual = (req: Request): Tickets.UsuarioActual => ({
   id: req.usuario!.id,
@@ -76,7 +92,9 @@ const actual = (req: Request): Tickets.UsuarioActual => ({
 export async function crearPublica(req: Request, res: Response) {
   const { sitioWeb, ...datos } = esquemaSolicitud.parse(req.body);
   if (sitioWeb?.trim()) throw invalido('No se pudo enviar la solicitud.');
-  res.status(201).json(await Tickets.crearDesdeFormulario(datos, req.ip ?? null));
+  const creada = await Tickets.crearDesdeFormulario(datos, req.ip ?? null);
+  // direccion: con qué dirección armar el enlace de seguimiento (null = la misma con la que entró)
+  res.status(201).json({ ...creada, direccion: direccionPublica(req) });
 }
 
 export async function consultarPublica(req: Request, res: Response) {
@@ -87,6 +105,42 @@ export async function validarPublica(req: Request, res: Response) {
   const codigo = esquemaCodigo.parse(req.params.codigo);
   const d = esquemaValidacionPublica.parse(req.body);
   res.json(await Tickets.validarPublico(codigo, d.clave, d.resultado, d.comentario, req.ip ?? null));
+}
+
+export async function responderPublica(req: Request, res: Response) {
+  const codigo = esquemaCodigo.parse(req.params.codigo);
+  const d = esquemaRespuestaPublica.parse(req.body);
+  res.json(await Tickets.responderPublico(codigo, d.clave, d.respuesta, req.ip ?? null));
+}
+
+/** Termina de leer lo que el navegador está enviando antes de responderle con un rechazo. */
+function drenar(req: Request) {
+  if (req.readableEnded || req.destroyed) return Promise.resolve();
+  return new Promise<void>(listo => {
+    req.on('end', listo).on('close', listo).on('error', () => listo());
+    req.resume();
+  });
+}
+
+/**
+ * Imagen de referencia que adjunta el solicitante. El cuerpo es el archivo tal cual; el nombre
+ * y la clave del enlace personal viajan en cabeceras (la clave no queda en la dirección).
+ */
+export async function adjuntarPublica(req: Request, res: Response) {
+  try {
+    const d = esquemaAdjuntoPublico.parse({
+      codigo: req.params.codigo, clave: req.get('x-clave'), nombre: nombreDeCabecera(req.get('x-nombre')),
+      declarado: req.get('content-length'),
+    });
+    res.status(201).json(await Archivos.guardarAdjuntoSolicitante({ ...d, ip: req.ip ?? null }, req));
+  } catch (e) {
+    await drenar(req);
+    throw e;
+  }
+}
+
+function nombreDeCabecera(valor: string | undefined) {
+  try { return decodeURIComponent(valor ?? ''); } catch { return ''; }
 }
 
 export async function registrarInterno(req: Request, res: Response) {
