@@ -15,6 +15,7 @@ interface Consulta {
   estadoNombre: string;
   atiende: string | null;
   mensaje: string | null;
+  motivoCierre: string | null;
   resultado: string | null;
   puedeValidar: boolean;
   puedeResponder: boolean;
@@ -86,6 +87,11 @@ export function SolicitudConsulta() {
               <dt>Recibida</dt><dd>{verFechaHora(resultado.recibidaEn)}</dd>
               <dt>Último cambio</dt><dd>{verFechaHora(resultado.actualizadaEn)}</dd>
             </dl>
+            {resultado.motivoCierre && (
+              <p className="aviso aviso-error">
+                <strong>{resultado.estado === 'rechazado' ? 'Motivo del rechazo:' : 'Motivo de la cancelación:'}</strong> {resultado.motivoCierre}
+              </p>
+            )}
             {respondida && <p className="aviso aviso-ok">Su respuesta llegó a Marketing. Revisarán la solicitud de nuevo.</p>}
             {resultado.mensaje && (
               <p className="aviso aviso-alerta">

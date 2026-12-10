@@ -158,6 +158,10 @@ export async function consultarPublico(codigo: string) {
     estadoNombre: ESTADOS[t.estado],
     atiende: t.area_destino,
     mensaje: t.estado === 'requiere_info' ? await Ticket.ultimoMotivo(db, t.id, 'requiere_info') : null,
+    // Por qué no se atenderá: el solicitante tiene que poder leerlo (sin el nombre de quien decidió)
+    motivoCierre: t.estado === 'rechazado' || t.estado === 'cancelado'
+      ? (await Ticket.ultimoMotivo(db, t.id, t.estado))?.replace(/\s*\(por delegación de [^)]*\)$/, '') || null
+      : null,
     resultado: t.resultado_cierre,
     puedeValidar: t.estado === 'por_validar' && !!t.clave_validacion_hash,
     // Con su enlace personal, el solicitante contesta aquí mismo lo que Marketing le preguntó

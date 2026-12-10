@@ -18,6 +18,12 @@ const ORIGENES: Record<string, string> = {
   formulario: 'Formulario', verbal: 'Pedido verbal', interno_marketing: 'Interno de Marketing',
 };
 
+const MOTIVOS_ESTADO: Record<string, string> = {
+  rechazado: 'Motivo del rechazo:',
+  cancelado: 'Motivo de la cancelación:',
+  requiere_info: 'Se pidió al solicitante:',
+};
+
 export function SolicitudDetalle() {
   const { codigo } = useParams();
   const [t, setT] = useState<TicketDetalle | null>(null);
@@ -41,6 +47,11 @@ export function SolicitudDetalle() {
   if (error) return <div className="pagina">{volver}<p className="aviso aviso-error">{error}</p></div>;
   if (!t) return <div className="pagina">{volver}<div className="tarjeta"><Esqueleto lineas={6} /></div></div>;
 
+  // El motivo del estado actual, a la vista (también queda en el historial)
+  const motivoEstado = t.estado in MOTIVOS_ESTADO
+    ? [...t.historial].reverse().find(h => h.estado_nuevo === t.estado)?.motivo ?? null
+    : null;
+
   return (
     <div className="pagina entrar">
       {volver}
@@ -61,6 +72,11 @@ export function SolicitudDetalle() {
       <div className="columnas">
         <div className="pila">
           <AccionesTicket t={t} catalogos={catalogos} alCambiar={cargar} />
+          {motivoEstado && (
+            <p className={`aviso ${t.estado === 'requiere_info' ? 'aviso-alerta' : 'aviso-error'}`} style={{ margin: 0 }}>
+              <strong>{MOTIVOS_ESTADO[t.estado]}</strong> {motivoEstado}
+            </p>
+          )}
 
           {veTrabajos && (trabajos.length > 0 || (puede('trabajo.crear') && ['aprobado', 'en_produccion'].includes(t.estado))) && (
             <section className="tarjeta">

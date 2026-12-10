@@ -181,6 +181,9 @@ describe('otros orígenes y cierres', () => {
     expect((await accion('coord', b.codigo, 'duplicado', { codigoOriginal: a.codigo })).body.estado).toBe('duplicado');
     expect((await accion('gerente', a.codigo, 'rechazar', {})).status).toBe(400);
     expect((await accion('gerente', a.codigo, 'rechazar', { motivo: 'Ya existe un volante vigente.' })).body.estado).toBe('rechazado');
+    // El solicitante ve por qué se rechazó al consultar con su código
+    expect((await request(app).get(`/api/publico/solicitudes/${a.codigo}`)).body).toMatchObject({ estado: 'rechazado', motivoCierre: 'Ya existe un volante vigente.' });
+    expect((await request(app).get(`/api/publico/solicitudes/${b.codigo}`)).body.motivoCierre).toBeNull();
   });
 
   it('una delegación vigente permite aprobar en lugar del titular', async () => {
