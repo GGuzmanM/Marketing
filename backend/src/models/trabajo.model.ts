@@ -1,4 +1,5 @@
 import type { Consulta } from '../config/db.js';
+import { escaparLike } from '../utils/validacion.js';
 
 export type EstadoTrabajo =
   | 'pendiente' | 'en_curso' | 'en_revision' | 'por_corregir' | 'aprobado'
@@ -13,12 +14,16 @@ const PARTICIPA = (param: string) => `(t.responsable_persona_id = ${param}
    or exists (select 1 from flujo.trabajo_etapa pe_ where pe_.trabajo_id = t.id and pe_.responsable_persona_id = ${param})
    or exists (select 1 from flujo.trabajo_participante pp_ where pp_.trabajo_id = t.id and pp_.persona_id = ${param}))`;
 
-/** Nombres de quienes trabajan en la pieza además del responsable: implicados y responsables de alguna etapa. */
+/** Nombres de quienes trabajan en la pieza además del responsable: implicados y responsables de alguna etapa (por índice, sin escanear seg.persona). */
 const EQUIPO = `(select coalesce(json_agg(q.nombre order by q.nombre), '[]'::json) from (
-     select trim(x.nombres || ' ' || x.apellidos) as nombre from seg.persona x
-      where x.id <> t.responsable_persona_id
-        and (exists (select 1 from flujo.trabajo_participante tp_ where tp_.trabajo_id = t.id and tp_.persona_id = x.id)
-          or exists (select 1 from flujo.trabajo_etapa te_ where te_.trabajo_id = t.id and te_.responsable_persona_id = x.id))) q)`;
+     select distinct trim(x.nombres || ' ' || x.apellidos) as nombre
+       from (
+         select tp_.persona_id from flujo.trabajo_participante tp_ where tp_.trabajo_id = t.id
+         union
+         select te_.responsable_persona_id from flujo.trabajo_etapa te_ where te_.trabajo_id = t.id and te_.responsable_persona_id is not null
+       ) ids
+       join seg.persona x on x.id = ids.persona_id
+      where x.id <> t.responsable_persona_id) q)`;
 
 // ---------------------------------------------------------------------
 // Plantillas (lectura)
@@ -143,17 +148,18 @@ export async function listar(
   c: Consulta,
   f: { estados?: string[]; texto?: string; participa?: number; ticketId?: number; verConfidenciales: boolean; personaId: number; limite: number },
 ) {
+  const patron = f.texto ? `%${escaparLike(f.texto)}%` : null;
   const { rows } = await c.query<TrabajoResumen>(
     `${SELECT_RESUMEN}
       where ($1::text[] is null or t.estado = any($1))
-        and ($2::text is null or t.codigo ilike '%' || $2 || '%' or t.titulo ilike '%' || $2 || '%')
+        and ($2::text is null or t.codigo ilike $2 escape '\\' or t.titulo ilike $2 escape '\\')
         and ($3::bigint is null or ${PARTICIPA('$3')})
         and ($4::bigint is null or t.ticket_id = $4)
         and (not t.confidencial or $5::boolean or ${PARTICIPA('$6')})
       order by case t.prioridad when 'urgente' then 0 when 'alta' then 1 else 2 end,
                t.fecha_compromiso nulls last, t.creado_en desc
       limit $7`,
-    [f.estados?.length ? f.estados : null, f.texto || null, f.participa ?? null, f.ticketId ?? null,
+    [f.estados?.length ? f.estados : null, patron, f.participa ?? null, f.ticketId ?? null,
       f.verConfidenciales, f.personaId, f.limite],
   );
   return rows;
@@ -165,7 +171,7 @@ export async function buscarPorCodigo(c: Consulta, codigo: string, bloquear = fa
          t.ticket_id, tk.titulo as ticket_titulo, tk.estado as ticket_estado, tk.solicitante_nombre, tk.solicitante_persona_id, tk.solicitante_area_id,
          t.fecha_inicio, t.cerrado_en, t.etapa_actual_id, t.version_final_id,
          (select m.nombre from cat.motivo m where m.id = t.descarte_motivo_id) as descarte_motivo, t.descarte_detalle`)}
-      where upper(t.codigo) = upper($1)
+      where t.codigo = upper($1)
       ${bloquear ? 'for update of t' : ''}`,
     [codigo],
   );
@@ -409,7 +415,7 @@ export async function delegacionesPiezas(c: Consulta, personaId: number) {
   const { rows } = await c.query<{ id: number; titular: string; roles: string[] }>(
     `select d.id, ${NOMBRE('p')} as titular,
             coalesce((select array_agg(distinct v.rol) from rep.v_permisos_vigentes v where v.persona_id = d.titular_persona_id), '{}') as roles
-       from seg.delegacion d join seg.persona p on p.id = d.titular_persona_id
+       from seg.delegacion d join seg.persona p on p.id = d.titular_persona_id and p.activo
       where d.delegado_persona_id = $1 and d.activo and d.alcance in ('todo','piezas')
         and d.vigente_desde <= current_date and (d.vigente_hasta is null or d.vigente_hasta >= current_date)`,
     [personaId],
@@ -480,8 +486,8 @@ export interface Pendiente {
   solicitante_nombre: string | null;
 }
 
-/** Versiones enviadas que esperan una decisión, con el nivel que falta. */
-export async function pendientesDeDecision(c: Consulta) {
+/** Versiones enviadas que esperan una decisión, ya filtradas por confidencialidad en SQL (sin N+1). */
+export async function pendientesDeDecision(c: Consulta, acceso: { verConfidenciales: boolean; personaId: number }) {
   const { rows } = await c.query<Pendiente>(
     `select v.id as version_id, v.numero, v.nivel_pendiente, v.enviada_en, v.enlace_externo,
             left(v.contenido_texto, 400) as extracto, v.notas, e.nombre as etapa, t.codigo, t.titulo, t.prioridad,
@@ -499,7 +505,9 @@ export async function pendientesDeDecision(c: Consulta) {
        left join seg.persona pa on pa.id = ua.persona_id
        left join tic.ticket tk on tk.id = t.ticket_id
       where v.estado = 'enviada' and t.estado = 'en_revision'
+        and (not t.confidencial or $1::boolean or ${PARTICIPA('$2')})
       order by case t.prioridad when 'urgente' then 0 when 'alta' then 1 else 2 end, v.enviada_en`,
+    [acceso.verConfidenciales, acceso.personaId],
   );
   return rows;
 }
@@ -595,6 +603,7 @@ export async function fijarImplicados(c: Consulta, trabajoId: number, personas: 
 
 /** Búsqueda en el texto de los guiones (última versión de cada etapa con texto). */
 export async function buscarGuiones(c: Consulta, f: { texto: string; verConfidenciales: boolean; personaId: number }) {
+  const patron = `%${escaparLike(f.texto)}%`;
   const { rows } = await c.query<{ codigo: string; titulo: string; etapa: string; numero: number; estado: string; extracto: string; actualizado_en: Date }>(
     `select t.codigo, t.titulo, e.nombre as etapa, v.numero, v.estado,
             substring(v.contenido_texto from greatest(position(lower($1) in lower(v.contenido_texto)) - 80, 1) for 240) as extracto,
@@ -603,11 +612,11 @@ export async function buscarGuiones(c: Consulta, f: { texto: string; verConfiden
        join flujo.trabajo_etapa e on e.id = v.trabajo_etapa_id
        join flujo.plantilla_etapa pe on pe.id = e.plantilla_etapa_id and pe.permite_texto
        join flujo.trabajo t on t.id = e.trabajo_id
-      where v.contenido_texto ilike '%' || $1 || '%'
+      where v.contenido_texto ilike $4 escape '\\'
         and v.numero = (select max(x.numero) from flujo.etapa_version x where x.trabajo_etapa_id = e.id)
         and (not t.confidencial or $2::boolean or ${PARTICIPA('$3')})
       order by v.actualizado_en desc limit 50`,
-    [f.texto, f.verConfidenciales, f.personaId],
+    [f.texto, f.verConfidenciales, f.personaId, patron],
   );
   return rows;
 }

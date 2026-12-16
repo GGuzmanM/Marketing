@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useId, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { api, mensajeDe, type ArchivoVista, type DestinoArchivo } from '../services/api';
+import { copiarTexto } from '../services/formato';
 import { claseDe, subirArchivo, urlArchivo, urlMiniatura, verTamano, type ArchivoSubido } from '../services/subidas';
 import { Icono } from './Icono';
 import { useAvisos } from './Avisos';
@@ -40,6 +42,7 @@ export function ZonaArchivos({ destino, archivos, alCambiar, alSubir, alQuitar, 
   const [cola, setCola] = useState<EnCurso[]>([]);
   const colaRef = useRef<EnCurso[]>([]);
   const trabajando = useRef(false);
+  const montadoRef = useRef(true);
   const destinoRef = useRef(destino);
   destinoRef.current = destino;
   const [encima, setEncima] = useState(false);
@@ -47,7 +50,7 @@ export function ZonaArchivos({ destino, archivos, alCambiar, alSubir, alQuitar, 
 
   const mutar = useCallback((cambio: (c: EnCurso[]) => EnCurso[]) => {
     colaRef.current = cambio(colaRef.current);
-    setCola(colaRef.current);
+    if (montadoRef.current) setCola(colaRef.current);
   }, []);
   const marcar = useCallback((id: number, cambios: Partial<EnCurso>) => mutar(c => c.map(x => (x.id === id ? { ...x, ...cambios } : x))), [mutar]);
 
@@ -65,6 +68,7 @@ export function ZonaArchivos({ destino, archivos, alCambiar, alSubir, alQuitar, 
           alReintentar: reintento => marcar(s.id, { reintento }),
           senal: s.control.signal,
         });
+        if (!montadoRef.current) break;
         mutar(c => c.filter(x => x.id !== s.id));
         avisar(listo.duplicadoDe
           ? `"${listo.nombre}" se guardó. Ojo: el mismo archivo ya estaba en ${listo.duplicadoDe.trabajo ?? listo.duplicadoDe.ticket ?? 'otro lugar'}.`
@@ -72,6 +76,7 @@ export function ZonaArchivos({ destino, archivos, alCambiar, alSubir, alQuitar, 
         alSubir?.(listo);
         alCambiar();
       } catch (e) {
+        if (!montadoRef.current) break;
         if ((e as Error).name === 'AbortError') mutar(c => c.filter(x => x.id !== s.id));
         else marcar(s.id, { estado: 'error', error: mensajeDe(e) });
       }
@@ -120,7 +125,13 @@ export function ZonaArchivos({ destino, archivos, alCambiar, alSubir, alQuitar, 
     return () => window.removeEventListener('beforeunload', avisarSalida);
   }, [activas]);
   // Al salir de la pantalla se cancela lo que quede a medias
-  useEffect(() => () => { colaRef.current.forEach(x => x.control.abort()); }, []);
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      colaRef.current.forEach(x => x.control.abort());
+    };
+  }, []);
 
   const quitar = async (a: ArchivoVista) => {
     if (!(await confirmar({ titulo: `Quitar "${a.nombre}"`, texto: 'El archivo se quita de aquí y pasa a la papelera de la NAS.', aceptar: 'Quitar', peligro: true }))) return;
@@ -154,7 +165,7 @@ export function ZonaArchivos({ destino, archivos, alCambiar, alSubir, alQuitar, 
       )}
 
       {cola.length > 0 && (
-        <ul className="subidas" aria-live="polite">
+        <ul className="subidas">
           {cola.map(s => {
             const avance = s.archivo.size ? Math.min(100, Math.round((s.enviado / s.archivo.size) * 100)) : 0;
             return (
@@ -174,7 +185,7 @@ export function ZonaArchivos({ destino, archivos, alCambiar, alSubir, alQuitar, 
                     <span style={{ width: `${avance}%` }} />
                   </div>
                 )}
-                {s.error && <span className="campo-mensaje">{s.error}</span>}
+                {s.error && <span className="campo-mensaje" role="alert">{s.error}</span>}
                 <div className="botonera" style={{ gap: '.35rem' }}>
                   {s.estado === 'error' && (
                     <button type="button" className="boton boton-chico boton-secundario"
@@ -198,18 +209,23 @@ export function ZonaArchivos({ destino, archivos, alCambiar, alSubir, alQuitar, 
   );
 }
 
-/** Archivos ya guardados: miniatura o tipo, nombre y peso. Las imágenes, videos y audios se abren aquí mismo. */
+const ES_VISOR = (a: ArchivoVista) => ['imagen', 'video', 'audio'].includes(claseDe(a.extension));
+
+/** Archivos ya guardados: miniatura o tipo, nombre y peso. Las imágenes, videos y audios se abren en el visor galería. */
 export function ListaArchivos({ archivos, puedeDescargar, alQuitar }: {
   archivos: ArchivoVista[];
   puedeDescargar: boolean;
   alQuitar?: (a: ArchivoVista) => (() => void) | undefined;
 }) {
-  const [viendo, setViendo] = useState<ArchivoVista | null>(null);
+  const [viendoUuid, setViendoUuid] = useState<string | null>(null);
+  const galeria = useMemo(() => archivos.filter(ES_VISOR), [archivos]);
+  const indice = viendoUuid ? galeria.findIndex(a => a.uuid === viendoUuid) : -1;
+
   if (!archivos.length) return null;
 
   const abrir = (a: ArchivoVista) => {
     const clase = claseDe(a.extension);
-    if (clase === 'imagen' || clase === 'video' || clase === 'audio') setViendo(a);
+    if (clase === 'imagen' || clase === 'video' || clase === 'audio') setViendoUuid(a.uuid);
     else if (clase === 'pdf' || clase === 'texto') window.open(urlArchivo(a.uuid), '_blank', 'noopener');
     else if (puedeDescargar) window.location.assign(urlArchivo(a.uuid, true));
   };
@@ -221,10 +237,13 @@ export function ListaArchivos({ archivos, puedeDescargar, alQuitar }: {
           const clase = claseDe(a.extension);
           const abrible = clase !== 'otro' || puedeDescargar;
           const quitar = alQuitar?.(a);
+          const etiquetaVista = clase === 'otro'
+            ? (puedeDescargar ? `Descargar ${a.nombre}` : `${a.nombre} (no se puede previsualizar)`)
+            : `Ver ${a.nombre}`;
           return (
             <li key={a.uuid} className="archivo">
               <button type="button" className="archivo-vista" onClick={() => abrir(a)} disabled={!abrible}
-                title={clase === 'otro' ? (puedeDescargar ? 'Descargar' : 'Este formato no se puede ver aquí') : 'Ver'}>
+                title={etiquetaVista} aria-label={etiquetaVista}>
                 {a.tiene_miniatura
                   ? <img src={urlMiniatura(a.uuid)} alt="" loading="lazy" />
                   : <span className="archivo-tipo"><Icono nombre={clase === 'video' ? 'video' : 'archivo'} tamano={24} /><span>{a.extension.toUpperCase() || 'ARCHIVO'}</span></span>}
@@ -251,41 +270,102 @@ export function ListaArchivos({ archivos, puedeDescargar, alQuitar }: {
           );
         })}
       </ul>
-      {viendo && <Visor archivo={viendo} puedeDescargar={puedeDescargar} alCerrar={() => setViendo(null)} />}
+      {indice >= 0 && (
+        <Visor
+          key={galeria[indice].uuid}
+          archivo={galeria[indice]}
+          posicion={galeria.length > 1 ? { actual: indice + 1, total: galeria.length } : undefined}
+          alAnterior={galeria.length > 1 ? () => setViendoUuid(galeria[(indice - 1 + galeria.length) % galeria.length].uuid) : undefined}
+          alSiguiente={galeria.length > 1 ? () => setViendoUuid(galeria[(indice + 1) % galeria.length].uuid) : undefined}
+          puedeDescargar={puedeDescargar}
+          alCerrar={() => setViendoUuid(null)}
+        />
+      )}
     </>
   );
 }
 
-function Visor({ archivo, puedeDescargar, alCerrar }: { archivo: ArchivoVista; puedeDescargar: boolean; alCerrar: () => void }) {
+function Visor({ archivo, posicion, alAnterior, alSiguiente, puedeDescargar, alCerrar }: {
+  archivo: ArchivoVista;
+  posicion?: { actual: number; total: number };
+  alAnterior?: () => void;
+  alSiguiente?: () => void;
+  puedeDescargar: boolean;
+  alCerrar: () => void;
+}) {
   const clase = claseDe(archivo.extension);
   const [fallo, setFallo] = useState(false);
-  useEffect(() => {
-    const tecla = (e: KeyboardEvent) => { if (e.key === 'Escape') alCerrar(); };
-    window.addEventListener('keydown', tecla);
-    return () => window.removeEventListener('keydown', tecla);
-  }, [alCerrar]);
+  const [zoom, setZoom] = useState(false);
 
-  return (
+  useEffect(() => {
+    const anterior = document.activeElement as HTMLElement | null;
+    document.body.style.overflow = 'hidden';
+    const tecla = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') alCerrar();
+      else if (e.key === 'ArrowLeft' && alAnterior) { e.preventDefault(); alAnterior(); }
+      else if (e.key === 'ArrowRight' && alSiguiente) { e.preventDefault(); alSiguiente(); }
+    };
+    window.addEventListener('keydown', tecla);
+    return () => {
+      window.removeEventListener('keydown', tecla);
+      document.body.style.overflow = '';
+      anterior?.focus?.();
+    };
+  }, [alCerrar, alAnterior, alSiguiente]);
+
+  const meta = [verTamano(archivo.tamano_bytes), archivo.ancho_px && archivo.alto_px ? `${archivo.ancho_px}×${archivo.alto_px}` : null, archivo.subido_por].filter(Boolean).join(' · ');
+
+  return createPortal(
     <div className="velo velo-visor" onMouseDown={e => { if (e.target === e.currentTarget) alCerrar(); }}>
       <div className="visor entrar" role="dialog" aria-modal="true" aria-label={archivo.nombre}>
         <div className="visor-barra">
-          <span className="archivo-nombre" title={archivo.nombre}>{archivo.nombre}</span>
+          <div style={{ minWidth: 0 }}>
+            <span className="archivo-nombre" style={{ display: 'block' }} title={archivo.nombre}>{archivo.nombre}</span>
+            <span className="tenue" style={{ fontSize: '.78rem' }}>{posicion ? `${posicion.actual} de ${posicion.total} · ` : ''}{meta}</span>
+          </div>
           <span className="botonera" style={{ flexWrap: 'nowrap', gap: '.25rem' }}>
-            {puedeDescargar && <a className="boton boton-chico boton-secundario" href={urlArchivo(archivo.uuid, true)}><Icono nombre="descargar" tamano={16} />Descargar</a>}
-            <button type="button" className="boton-icono" onClick={alCerrar} title="Cerrar" aria-label="Cerrar" autoFocus><Icono nombre="x" /></button>
+            {alAnterior && (
+              <button type="button" className="boton-icono" onClick={alAnterior} title="Anterior (←)" aria-label="Archivo anterior">
+                <Icono nombre="atras" tamano={17} />
+              </button>
+            )}
+            {alSiguiente && (
+              <button type="button" className="boton-icono girado" onClick={alSiguiente} title="Siguiente (→)" aria-label="Archivo siguiente">
+                <Icono nombre="atras" tamano={17} />
+              </button>
+            )}
+            {clase === 'imagen' && !fallo && (
+              <button type="button" className="boton boton-chico boton-secundario" onClick={() => setZoom(z => !z)}>
+                {zoom ? 'Ajustar' : '100%'}
+              </button>
+            )}
+            {puedeDescargar && (
+              <a className="boton boton-chico boton-secundario" href={urlArchivo(archivo.uuid, true)}>
+                <Icono nombre="descargar" tamano={16} />Descargar
+              </a>
+            )}
+            <button type="button" className="boton-icono" onClick={alCerrar} title="Cerrar (Esc)" aria-label="Cerrar" autoFocus>
+              <Icono nombre="x" />
+            </button>
           </span>
         </div>
-        <div className="visor-cuerpo">
+        <div className={`visor-cuerpo ${zoom ? 'visor-zoom' : ''}`}>
           {fallo ? (
             <p className="aviso aviso-alerta">
               Este navegador no puede reproducir el archivo tal como está{puedeDescargar ? '. Descárguelo para verlo.' : '.'}
             </p>
-          ) : clase === 'imagen' ? <img src={urlArchivo(archivo.uuid)} alt={archivo.nombre} onError={() => setFallo(true)} />
-            : clase === 'video' ? <video src={urlArchivo(archivo.uuid)} controls playsInline preload="metadata" onError={() => setFallo(true)} />
-            : <audio src={urlArchivo(archivo.uuid)} controls onError={() => setFallo(true)} />}
+          ) : clase === 'imagen' ? (
+            <img src={urlArchivo(archivo.uuid)} alt={archivo.nombre} onClick={() => setZoom(z => !z)}
+              style={{ cursor: zoom ? 'zoom-out' : 'zoom-in' }} onError={() => setFallo(true)} />
+          ) : clase === 'video' ? (
+            <video src={urlArchivo(archivo.uuid)} controls playsInline preload="metadata" onError={() => setFallo(true)} />
+          ) : (
+            <audio src={urlArchivo(archivo.uuid)} controls onError={() => setFallo(true)} />
+          )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -293,17 +373,18 @@ function Visor({ archivo, puedeDescargar, alCerrar }: { archivo: ArchivoVista; p
 export function CopiarRuta({ ruta }: { ruta: string }) {
   const avisar = useAvisos();
   const copiar = async () => {
-    try {
-      await navigator.clipboard.writeText(ruta);
+    if (await copiarTexto(ruta)) {
       avisar('Ruta copiada. Péguela en la barra del Explorador de Windows.');
-    } catch {
+    } else {
       avisar('No se pudo copiar. Seleccione la ruta y cópiela a mano.', 'error');
     }
   };
   return (
     <span className="ruta-nas">
       <code title={ruta}>{ruta}</code>
-      <button type="button" className="boton-icono" onClick={copiar} title="Copiar la ruta" aria-label="Copiar la ruta de la carpeta"><Icono nombre="copiar" tamano={16} /></button>
+      <button type="button" className="boton-icono" onClick={copiar} title="Copiar la ruta" aria-label="Copiar la ruta de la carpeta">
+        <Icono nombre="copiar" tamano={16} />
+      </button>
     </span>
   );
 }

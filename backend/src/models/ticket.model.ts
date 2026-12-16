@@ -1,4 +1,5 @@
 import type { Consulta } from '../config/db.js';
+import { escaparLike } from '../utils/validacion.js';
 
 export type EstadoTicket =
   | 'nuevo' | 'por_aprobar' | 'requiere_info' | 'aprobado' | 'en_produccion'
@@ -89,16 +90,17 @@ export async function listar(
   c: Consulta,
   f: { estados?: string[]; texto?: string; asignadoA?: number; verConfidenciales: boolean; personaId: number; limite: number },
 ) {
+  const patron = f.texto ? `%${escaparLike(f.texto)}%` : null;
   const { rows } = await c.query<TicketResumen>(
     `${SELECT_RESUMEN}
       where ($1::text[] is null or t.estado = any($1))
-        and ($2::text is null or t.codigo ilike '%' || $2 || '%' or t.titulo ilike '%' || $2 || '%'
-             or t.solicitante_nombre ilike '%' || $2 || '%')
+        and ($2::text is null or t.codigo ilike $2 escape '\\' or t.titulo ilike $2 escape '\\'
+             or t.solicitante_nombre ilike $2 escape '\\')
         and (not t.confidencial or $3::boolean or t.asignado_persona_id = $4)
         and ($6::bigint is null or t.asignado_persona_id = $6)
       order by case t.prioridad when 'urgente' then 0 when 'alta' then 1 else 2 end, t.creado_en desc
       limit $5`,
-    [f.estados?.length ? f.estados : null, f.texto || null, f.verConfidenciales, f.personaId, f.limite, f.asignadoA ?? null],
+    [f.estados?.length ? f.estados : null, patron, f.verConfidenciales, f.personaId, f.limite, f.asignadoA ?? null],
   );
   return rows;
 }
@@ -108,7 +110,7 @@ export async function buscarPorCodigo(c: Consulta, codigo: string, bloquear = fa
     `${SELECT_RESUMEN.replace('t.fecha_deseada,', `t.fecha_deseada, t.descripcion, t.solicitante_contacto, t.motivo_urgencia,
          t.asignado_persona_id, t.area_destino_id, t.tipo_pieza_id, t.resultado_cierre, t.cerrado_en,
          (select d.codigo from tic.ticket d where d.id = t.duplicado_de_id) as duplicado_de,`)}
-      where upper(t.codigo) = upper($1)
+      where t.codigo = upper($1)
       ${bloquear ? 'for update of t' : ''}`,
     [codigo],
   );
@@ -180,7 +182,7 @@ export async function consultaPublica(c: Consulta, codigo: string, bloquear = fa
     `select t.id, t.codigo, t.titulo, t.estado, t.confidencial, ad.nombre as area_destino, t.creado_en, t.actualizado_en,
             t.clave_validacion_hash, t.resultado_cierre
        from tic.ticket t left join cat.area ad on ad.id = t.area_destino_id
-      where upper(t.codigo) = upper($1)${bloquear ? ' for update of t' : ''}`,
+      where t.codigo = upper($1)${bloquear ? ' for update of t' : ''}`,
     [codigo],
   );
   return rows[0] ?? null;
@@ -202,7 +204,7 @@ export async function delegacionVigente(c: Consulta, personaId: number) {
   const { rows } = await c.query<{ id: number; titular: string }>(
     `select d.id, trim(p.nombres || ' ' || p.apellidos) as titular
        from seg.delegacion d
-       join seg.persona p on p.id = d.titular_persona_id
+       join seg.persona p on p.id = d.titular_persona_id and p.activo
       where d.delegado_persona_id = $1 and d.activo and d.alcance in ('todo','tickets')
         and d.vigente_desde <= current_date and (d.vigente_hasta is null or d.vigente_hasta >= current_date)
         and exists (select 1 from rep.v_permisos_vigentes v

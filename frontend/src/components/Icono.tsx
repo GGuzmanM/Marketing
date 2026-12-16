@@ -50,6 +50,8 @@ const TRAZOS = {
   megafono: <><path d="M4 10v4h3l8 4V6l-8 4z" /><path d="M18 9.5a3.5 3.5 0 0 1 0 5M8 14.5l1 4.5" /></>,
   caja: <><path d="M4 8l8-4 8 4v8l-8 4-8-4z" /><path d="M4 8l8 4 8-4M12 12v8" /></>,
   candado: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>,
+  panel: <><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M9 4.5v15" /></>,
+  grafica: <><path d="M4 19h16" /><path d="M7 15v-4M12 15V7M17 15v-6" /></>,
 } satisfies Record<string, ReactNode>;
 
 export type NombreIcono = keyof typeof TRAZOS;

@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
 import { env } from './env.js';
+import { logger } from '../utils/logger.js';
 
 /** Lo mínimo que necesitan los modelos para leer y escribir. */
 export interface Consulta {
@@ -23,7 +24,15 @@ async function conectarPostgres(url: string): Promise<BaseDatos> {
   pg.types.setTypeParser(INT8, v => Number(v));
   pg.types.setTypeParser(NUMERIC, v => Number(v));
   pg.types.setTypeParser(DATE, v => v);
-  const pool = new pg.Pool({ connectionString: url, max: 10 });
+  const pool = new pg.Pool({
+    connectionString: url,
+    max: 10,
+    connectionTimeoutMillis: 10_000,
+    idleTimeoutMillis: 30_000,
+    options: '-c timezone=America/Lima -c statement_timeout=30000',
+  });
+  // Evita que un corte de red en una conexión inactiva derribe el proceso de Node
+  pool.on('error', err => logger.error('Error en conexión inactiva del pool de PostgreSQL', { err }));
   await pool.query('select 1');
   return {
     tipo: 'postgres',
@@ -31,6 +40,7 @@ async function conectarPostgres(url: string): Promise<BaseDatos> {
     exec: async sql => { await pool.query(sql); },
     async transaccion(fn) {
       const cliente = await pool.connect();
+      let errorRollback: unknown = null;
       try {
         await cliente.query('begin');
         const r = await fn({
@@ -40,10 +50,15 @@ async function conectarPostgres(url: string): Promise<BaseDatos> {
         await cliente.query('commit');
         return r;
       } catch (e) {
-        await cliente.query('rollback');
+        try {
+          await cliente.query('rollback');
+        } catch (rbErr) {
+          errorRollback = rbErr;
+          logger.error('Error al hacer rollback en PostgreSQL', { err: rbErr });
+        }
         throw e;
       } finally {
-        cliente.release();
+        cliente.release(errorRollback ? true : undefined);
       }
     },
     cerrar: () => pool.end(),
@@ -61,6 +76,7 @@ async function conectarLocal(dir: string): Promise<BaseDatos> {
     },
   });
   await db.waitReady;
+  await db.exec(`set time zone 'America/Lima'`);
   return {
     tipo: 'local',
     query: (sql, params) => db.query(sql, params as any[]) as any,

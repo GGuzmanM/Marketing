@@ -1,10 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api } from '../services/api';
+import { api, esAborto } from '../services/api';
 import { verFechaHora } from '../services/formato';
 import { subirAdjuntosSolicitante } from '../services/subidas';
 import { AdjuntosSolicitante } from '../components/AdjuntosSolicitante';
-import { Campo, EstadoEtiqueta } from '../components/Campo';
+import { Campo, Esqueleto, EstadoEtiqueta } from '../components/Campo';
 import { Icono } from '../components/Icono';
 import { Pasos } from '../components/Pasos';
 
@@ -31,31 +31,48 @@ const RESULTADOS: Record<string, string> = {
 export function SolicitudConsulta() {
   const [params, setParams] = useSearchParams();
   const clave = params.get('clave') ?? '';
-  const [codigo, setCodigo] = useState(params.get('codigo') ?? '');
+  const codigoUrl = params.get('codigo') ?? '';
+  const [codigo, setCodigo] = useState(codigoUrl);
   const [resultado, setResultado] = useState<Consulta | null>(null);
+  const [buscando, setBuscando] = useState(false);
   const [error, setError] = useState('');
   const [respondida, setRespondida] = useState(false);
+  const ctrlRef = useRef<AbortController | null>(null);
 
-  const buscar = async (valor: string) => {
+  const buscar = useCallback(async (valor: string) => {
+    const limpio = valor.trim();
+    if (!limpio) return;
+    ctrlRef.current?.abort();
+    const ctrl = new AbortController();
+    ctrlRef.current = ctrl;
     setError('');
-    setResultado(null);
+    setBuscando(true);
     try {
-      setResultado(await api.get<Consulta>(`/publico/solicitudes/${encodeURIComponent(valor.trim())}`));
+      const r = await api.get<Consulta>(`/publico/solicitudes/${encodeURIComponent(limpio)}`, ctrl.signal);
+      if (!ctrl.signal.aborted) setResultado(r);
     } catch (e) {
-      setError((e as Error).message);
+      if (!esAborto(e)) {
+        setResultado(null);
+        setError((e as Error).message);
+      }
+    } finally {
+      if (!ctrl.signal.aborted) setBuscando(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    const inicial = params.get('codigo');
-    if (inicial) buscar(inicial);
+    if (codigoUrl) void buscar(codigoUrl);
+    return () => { ctrlRef.current?.abort(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const enviar = (e: FormEvent) => {
     e.preventDefault();
-    setParams({ codigo: codigo.trim() });
+    const limpio = codigo.trim().toUpperCase();
+    // Conserva la clave personal si el usuario está refrescando el mismo código
+    const mismos = limpio === codigoUrl.trim().toUpperCase();
+    setParams(mismos && clave ? { codigo: limpio, clave } : { codigo: limpio });
     setRespondida(false);
-    buscar(codigo);
+    void buscar(limpio);
   };
 
   return (
@@ -72,9 +89,12 @@ export function SolicitudConsulta() {
           <Campo etiqueta="Código">
             <input placeholder="TK-2026-00001" value={codigo} onChange={e => setCodigo(e.target.value.toUpperCase())} />
           </Campo>
-          <button className="boton" disabled={!codigo.trim()}><Icono nombre="buscar" tamano={16} />Buscar</button>
+          <button className="boton" disabled={!codigo.trim() || buscando}>
+            <Icono nombre="buscar" tamano={16} />{buscando ? 'Buscando…' : 'Buscar'}
+          </button>
         </form>
-        {error && <p className="aviso aviso-error">{error}</p>}
+        {error && <p className="aviso aviso-error" role="alert">{error}</p>}
+        {buscando && !resultado && <Esqueleto lineas={4} />}
         {resultado && (
           <>
             <Pasos estado={resultado.estado} />
@@ -106,10 +126,10 @@ export function SolicitudConsulta() {
             )}
             {resultado.puedeResponder && clave && (
               <FormularioRespuesta codigo={resultado.codigo} clave={clave}
-                alTerminar={() => { setRespondida(true); buscar(resultado.codigo); }} />
+                alTerminar={() => { setRespondida(true); void buscar(resultado.codigo); }} />
             )}
             {resultado.puedeValidar && clave && (
-              <FormularioValidacion codigo={resultado.codigo} clave={clave} alTerminar={() => buscar(resultado.codigo)} />
+              <FormularioValidacion codigo={resultado.codigo} clave={clave} alTerminar={() => void buscar(resultado.codigo)} />
             )}
             {resultado.puedeValidar && !clave && (
               <p className="aviso">El trabajo está listo para su revisión. Para responder, abra el enlace personal que recibió al enviar la solicitud o avise a Marketing.</p>
@@ -157,8 +177,8 @@ function FormularioRespuesta({ codigo, clave, alTerminar }: { codigo: string; cl
   return (
     <form className="formulario-accion" onSubmit={enviar}>
       <h2>Responder a Marketing</h2>
-      {error && <p className="aviso aviso-error">{error}</p>}
-      <Campo etiqueta="Su respuesta" ayuda="Puede escribir, adjuntar una imagen o las dos cosas.">
+      {error && <p className="aviso aviso-error" role="alert">{error}</p>}
+      <Campo etiqueta="Su respuesta" ayuda={respuesta.trim().length > 0 && !hayTexto ? 'Escriba al menos 3 caracteres o adjunte un archivo.' : 'Puede escribir, adjuntar una imagen o las dos cosas.'}>
         <textarea rows={4} value={respuesta} onChange={e => setRespuesta(e.target.value)} maxLength={2000} />
       </Campo>
       <AdjuntosSolicitante titulo="Imagen o archivo (opcional)" archivos={adjuntos} alCambiar={setAdjuntos} deshabilitado={enviando} />
@@ -176,8 +196,12 @@ function FormularioValidacion({ codigo, clave, alTerminar }: { codigo: string; c
   const [error, setError] = useState('');
   const [enviando, setEnviando] = useState(false);
 
+  const requiereDetalle = !!respuesta && respuesta !== 'conforme';
+  const faltaDetalle = requiereDetalle && comentario.trim().length < 3;
+
   const enviar = async (e: FormEvent) => {
     e.preventDefault();
+    if (faltaDetalle) return setError('Cuéntenos qué hay que corregir o mejorar (al menos 3 caracteres).');
     setError('');
     setEnviando(true);
     try {
@@ -193,19 +217,20 @@ function FormularioValidacion({ codigo, clave, alTerminar }: { codigo: string; c
   return (
     <form className="formulario-accion" onSubmit={enviar}>
       <h2>¿Recibió lo que pidió?</h2>
-      {error && <p className="aviso aviso-error">{error}</p>}
+      {error && <p className="aviso aviso-error" role="alert">{error}</p>}
       {Object.entries(RESULTADOS).filter(([k]) => k !== 'sin_respuesta').map(([valor, texto]) => (
         <label key={valor} className="opcion">
-          <input type="radio" name="respuesta" value={valor} checked={respuesta === valor} onChange={() => setRespuesta(valor)} />
+          <input type="radio" name="respuesta" value={valor} checked={respuesta === valor} onChange={() => { setRespuesta(valor); setError(''); }} />
           {valor === 'no_conforme' ? 'No conforme: hay que corregirlo' : texto}
         </label>
       ))}
-      <Campo etiqueta={respuesta && respuesta !== 'conforme' ? 'Qué hay que corregir o mejorar' : 'Comentario (opcional)'}
-        obligatorio={!!respuesta && respuesta !== 'conforme'}>
+      <Campo etiqueta={requiereDetalle ? 'Qué hay que corregir o mejorar' : 'Comentario (opcional)'}
+        obligatorio={requiereDetalle}
+        ayuda={faltaDetalle ? 'Escriba al menos 3 caracteres.' : undefined}>
         <textarea rows={3} value={comentario} onChange={e => setComentario(e.target.value)} maxLength={2000} />
       </Campo>
       <div className="acciones">
-        <button className="boton" disabled={!respuesta || enviando}>{enviando ? 'Enviando…' : 'Enviar respuesta'}</button>
+        <button className="boton" disabled={!respuesta || faltaDetalle || enviando}>{enviando ? 'Enviando…' : 'Enviar respuesta'}</button>
       </div>
     </form>
   );

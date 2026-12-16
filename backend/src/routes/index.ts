@@ -13,8 +13,12 @@ import { rutasDelegaciones, rutasUsuarios } from './usuario.routes.js';
 export const rutasApi = Router();
 
 rutasApi.get('/salud', async (_req, res) => {
-  await bd().query('select 1');
-  res.json({ ok: true, base: bd().tipo });
+  try {
+    await bd().query('select 1');
+    res.json({ ok: true, base: bd().tipo });
+  } catch {
+    res.status(503).json({ ok: false, mensaje: 'Base de datos no disponible.' });
+  }
 });
 
 rutasApi.use('/auth', rutasAuth);

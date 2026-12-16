@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { api, ErrorApi, type Catalogos, type OpcionesTrabajo, type TicketDetalle } from '../services/api';
-import { PRIORIDADES, hoyISO } from '../services/formato';
+import { api, esAborto, ErrorApi, type Catalogos, type OpcionesTrabajo, type TicketDetalle } from '../services/api';
+import { GRUPOS_PIEZA, PRIORIDADES, hoyISO } from '../services/formato';
 import { Campo, Esqueleto } from '../components/Campo';
 import { CamposPieza } from '../components/trabajo/CamposPieza';
 import { SelectorEquipo } from '../components/trabajo/SelectorEquipo';
 import { Icono } from '../components/Icono';
+import { useAvisos } from '../components/Avisos';
 import { useSesion } from '../services/sesion';
 
 const VACIO = {
@@ -15,7 +16,8 @@ const VACIO = {
 /** Abre un trabajo: desde una solicitud aprobada (?ticket=TK-…) o por iniciativa de Marketing. */
 export function TrabajoNuevo() {
   const navegar = useNavigate();
-  const { usuario } = useSesion();
+  const avisar = useAvisos();
+  const { usuario, refrescarResumen } = useSesion();
   const [params] = useSearchParams();
   const ticketCodigo = params.get('ticket');
   const [catalogos, setCatalogos] = useState<Catalogos | null>(null);
@@ -31,17 +33,22 @@ export function TrabajoNuevo() {
   const [enviando, setEnviando] = useState(false);
 
   useEffect(() => {
-    api.get<Catalogos>('/catalogos').then(c => {
+    const ctrl = new AbortController();
+    api.getCacheado<Catalogos>('/catalogos', 120_000, ctrl.signal).then(c => {
       setCatalogos(c);
       // Quien crea suele ser quien lo hace
       if (c.responsables?.some(p => p.id === usuario?.persona_id)) setD(x => ({ ...x, responsablePersonaId: x.responsablePersonaId || String(usuario!.persona_id) }));
-    }).catch(e => setError(e.message));
-    api.get<OpcionesTrabajo>('/trabajos/opciones').then(setOpciones).catch(e => setError(e.message));
+    }).catch(e => { if (!esAborto(e)) setError(e.message); });
+    api.getCacheado<OpcionesTrabajo>('/trabajos/opciones', 120_000, ctrl.signal)
+      .then(setOpciones)
+      .catch(e => { if (!esAborto(e)) setError(e.message); });
+    return () => ctrl.abort();
   }, [usuario]);
 
   useEffect(() => {
     if (!ticketCodigo) return;
-    api.get<TicketDetalle>(`/tickets/${ticketCodigo}`).then(t => {
+    const ctrl = new AbortController();
+    api.get<TicketDetalle>(`/tickets/${ticketCodigo}`, ctrl.signal).then(t => {
       setTicket(t);
       const fecha = (t.plazo_acordado ?? t.fecha_deseada)?.slice(0, 10) ?? '';
       setConfidencial(t.confidencial);
@@ -50,7 +57,8 @@ export function TrabajoNuevo() {
         fechaCompromiso: fecha >= hoyISO() ? fecha : '',
         responsablePersonaId: t.asignado_persona_id ? String(t.asignado_persona_id) : x.responsablePersonaId,
       }));
-    }).catch(e => setError(`No se pudo leer la solicitud ${ticketCodigo}: ${e.message}`));
+    }).catch(e => { if (!esAborto(e)) setError(`No se pudo leer la solicitud ${ticketCodigo}: ${e.message}`); });
+    return () => ctrl.abort();
   }, [ticketCodigo]);
 
   // El tipo de pieza de la solicitud se aplica cuando ya están los catálogos
@@ -59,10 +67,18 @@ export function TrabajoNuevo() {
     if (tipo) elegirTipo(String(tipo.id));
   }, [ticket, catalogos, opciones]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const cambiar = (campo: keyof typeof VACIO) => (e: { target: { value: string } }) => setD({ ...d, [campo]: e.target.value });
+  const cambiar = (campo: keyof typeof VACIO) => (e: { target: { value: string } }) => {
+    setD(prev => ({ ...prev, [campo]: e.target.value }));
+    if (errores[campo]) setErrores(prev => { const c = { ...prev }; delete c[campo]; return c; });
+  };
   const tipo = catalogos?.tiposPieza.find(t => String(t.id) === d.tipoPiezaId) ?? null;
   const plantilla = opciones?.plantillas.find(p => String(p.id) === d.plantillaId) ?? null;
   const campos = (tipo && opciones?.camposPorGrupo[tipo.grupo]) || [];
+  const piezasPorGrupo = useMemo(() => {
+    const g = new Map<string, Catalogos['tiposPieza']>();
+    catalogos?.tiposPieza.forEach(t => g.set(t.grupo, [...(g.get(t.grupo) ?? []), t]));
+    return [...g.entries()];
+  }, [catalogos]);
 
   // Los flujos que corresponden al tipo de pieza van primero
   const plantillas = useMemo(() => {
@@ -84,6 +100,16 @@ export function TrabajoNuevo() {
   const enviar = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
+    const locales: Record<string, string> = {};
+    if (d.titulo.trim().length < 5) locales.titulo = 'El título debe tener al menos 5 caracteres.';
+    if (!d.plantillaId) locales.plantillaId = 'Elija el flujo que seguirá el trabajo.';
+    if (!d.responsablePersonaId) locales.responsablePersonaId = 'Elija al responsable.';
+    if (d.fechaCompromiso && d.fechaCompromiso < hoyISO()) locales.fechaCompromiso = 'La fecha de compromiso no puede ser anterior a hoy.';
+    if (Object.keys(locales).length) {
+      setErrores(locales);
+      setError('Revise los campos señalados antes de crear el trabajo.');
+      return;
+    }
     setErrores({});
     setEnviando(true);
     try {
@@ -92,6 +118,8 @@ export function TrabajoNuevo() {
         implicados: implicados.filter(id => String(id) !== d.responsablePersonaId),
         datos: Object.fromEntries(campos.map(c => [c.clave, datos[c.clave] ?? '']).filter(([, v]) => v !== '')),
       });
+      avisar(`Trabajo ${r.codigo} creado.`);
+      void refrescarResumen();
       navegar(`/trabajos/${r.codigo}`);
     } catch (err) {
       const ea = err as ErrorApi;
@@ -131,7 +159,11 @@ export function TrabajoNuevo() {
               <Campo etiqueta="Tipo de pieza" error={errores.tipoPiezaId}>
                 <select value={d.tipoPiezaId} onChange={e => elegirTipo(e.target.value)}>
                   <option value="">Sin definir</option>
-                  {catalogos.tiposPieza.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
+                  {piezasPorGrupo.map(([grupo, tipos]) => (
+                    <optgroup key={grupo} label={GRUPOS_PIEZA[grupo] ?? grupo}>
+                      {tipos.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
+                    </optgroup>
+                  ))}
                 </select>
               </Campo>
               <CamposPieza campos={campos} valores={datos} alCambiar={setDatos} />

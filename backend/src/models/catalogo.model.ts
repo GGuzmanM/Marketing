@@ -71,3 +71,14 @@ export async function grupoTipoPieza(c: Consulta, tipoPiezaId: number) {
   const { rows } = await c.query<{ grupo: string }>('select grupo from cat.tipo_pieza where id = $1 and activo', [tipoPiezaId]);
   return rows[0]?.grupo ?? null;
 }
+
+export async function sedeActiva(c: Consulta, sedeId: number) {
+  const { rows } = await c.query('select 1 from cat.sede where id = $1 and activo', [sedeId]);
+  return rows.length > 0;
+}
+
+export async function personasActivas(c: Consulta, ids: number[]) {
+  if (!ids.length) return [];
+  const { rows } = await c.query<{ id: number }>('select id from seg.persona where id = any($1::bigint[]) and activo', [ids]);
+  return rows.map(r => Number(r.id));
+}

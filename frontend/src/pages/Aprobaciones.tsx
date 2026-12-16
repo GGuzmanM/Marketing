@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { api, mensajeDe, type PendienteDecision } from '../services/api';
+import { api, esAborto, mensajeDe, type PendienteDecision } from '../services/api';
 import { verFecha, verFechaHora } from '../services/formato';
 import { Esqueleto, Vacio } from '../components/Campo';
 import { Icono } from '../components/Icono';
@@ -14,17 +14,29 @@ import { Prioridad } from './Solicitudes';
 /** Lo que espera una decisión. Pensada para revisar y aprobar desde el celular. */
 export function Aprobaciones() {
   const avisar = useAvisos();
+  const { refrescarResumen } = useSesion();
   const { confirmar, pedirTexto } = useDialogo();
   const [pendientes, setPendientes] = useState<PendienteDecision[] | null>(null);
   const [error, setError] = useState('');
-  const [ocupado, setOcupado] = useState<number | null>(null);
+  const [ocupados, setOcupados] = useState<Set<number>>(() => new Set());
+  const ctrlRef = useRef<AbortController | null>(null);
 
   const cargar = useCallback(() => {
-    api.get<{ pendientes: PendienteDecision[] }>('/trabajos/pendientes').then(r => setPendientes(r.pendientes)).catch(e => setError(e.message));
+    ctrlRef.current?.abort();
+    const ctrl = new AbortController();
+    ctrlRef.current = ctrl;
+    setError('');
+    api.get<{ pendientes: PendienteDecision[] }>('/trabajos/pendientes', ctrl.signal)
+      .then(r => { if (!ctrl.signal.aborted) setPendientes(r.pendientes); })
+      .catch(e => { if (!esAborto(e)) setError(e.message); });
   }, []);
-  useEffect(cargar, [cargar]);
+  useEffect(() => {
+    cargar();
+    return () => { ctrlRef.current?.abort(); };
+  }, [cargar]);
 
   const decidir = async (p: PendienteDecision, decision: 'aprobado' | 'observado') => {
+    if (ocupados.has(p.version_id)) return;
     let comentario: string | null = '';
     if (decision === 'aprobado') {
       const si = await confirmar({ titulo: `Aprobar ${p.etapa.toLowerCase()} v${p.numero}`, texto: `${p.titulo}. Quedará registrado a su nombre.`, aceptar: 'Aprobar' });
@@ -33,16 +45,17 @@ export function Aprobaciones() {
       comentario = await pedirTexto({ titulo: 'Observar', texto: `${p.titulo}. El equipo corregirá y volverá a enviar.`, aceptar: 'Enviar observación', campo: { etiqueta: 'Qué hay que corregir', obligatorio: true } });
       if (comentario === null) return;
     }
-    setOcupado(p.version_id);
+    setOcupados(prev => new Set(prev).add(p.version_id));
     try {
       const r = await api.post<{ siguienteNivel?: string }>(`/trabajos/${p.codigo}/versiones/${p.version_id}/decision`, { decision, comentario, nivel: p.nivel_pendiente });
       avisar(decision === 'aprobado' ? (r.siguienteNivel ? `Aprobado. Pasa a ${r.siguienteNivel}.` : 'Aprobado.') : 'Observación enviada al equipo.');
+      void refrescarResumen();
       cargar();
     } catch (err) {
       avisar(mensajeDe(err), 'error');
       cargar();
     } finally {
-      setOcupado(null);
+      setOcupados(prev => { const next = new Set(prev); next.delete(p.version_id); return next; });
     }
   };
 
@@ -70,8 +83,8 @@ export function Aprobaciones() {
           <div className="pendientes entrar">
             {propias.map(p => (
               <Tarjeta key={p.version_id} p={p}>
-                <button className="boton" disabled={ocupado === p.version_id} onClick={() => decidir(p, 'aprobado')}><Icono nombre="check" />Aprobar</button>
-                <button className="boton boton-secundario" disabled={ocupado === p.version_id} onClick={() => decidir(p, 'observado')}>Observar</button>
+                <button type="button" className="boton" disabled={ocupados.has(p.version_id)} onClick={() => decidir(p, 'aprobado')}><Icono nombre="check" />Aprobar</button>
+                <button type="button" className="boton boton-secundario" disabled={ocupados.has(p.version_id)} onClick={() => decidir(p, 'observado')}>Observar</button>
                 <Link className="boton boton-secundario" to={`/trabajos/${p.codigo}`}>Ver todo</Link>
               </Tarjeta>
             ))}

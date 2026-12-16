@@ -12,17 +12,23 @@ const DETENIDA: Record<string, string> = {
 export function Pasos({ estado }: { estado: string }) {
   const detenida = DETENIDA[estado];
   const actual = ACTUAL[estado] ?? 0;
+  const enPausaInfo = estado === 'requiere_info';
   return (
     <div>
       <ol className={`pasos ${detenida ? 'pasos-detenido' : ''}`} aria-label="Avance de la solicitud">
-        {PASOS.map((p, i) => (
-          <li key={p} className={`paso ${detenida ? '' : i < actual ? 'paso-hecho' : i === actual ? 'paso-actual' : ''}`}
-            aria-current={!detenida && i === actual ? 'step' : undefined}>
-            {p}
-          </li>
-        ))}
+        {PASOS.map((p, i) => {
+          const clase = detenida ? ''
+            : i < actual ? 'paso-hecho'
+            : i === actual ? (enPausaInfo ? 'paso-alerta' : 'paso-actual') : '';
+          return (
+            <li key={p} className={`paso ${clase}`} aria-current={!detenida && i === actual ? 'step' : undefined}>
+              {p}
+            </li>
+          );
+        })}
       </ol>
       {detenida && <p className="tenue" style={{ margin: '.75rem 0 0', textAlign: 'center' }}>{detenida}</p>}
+      {enPausaInfo && <p className="plazo-pista plazo-ambar" style={{ margin: '.65rem 0 0', textAlign: 'center' }}>En pausa: esperando información adicional del solicitante</p>}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { fechaISO } from '../utils/validacion.js';
+import { fechaISO, limpiarIp } from '../utils/validacion.js';
 import * as Trabajos from '../services/trabajo.service.js';
 
 const id = z.coerce.number().int().positive();
@@ -11,7 +11,9 @@ const prioridad = z.enum(['baja', 'normal', 'alta', 'urgente']);
 const enlace = z.string().trim().max(500).regex(/^https?:\/\/\S+$/i, 'El enlace debe empezar con http:// o https://');
 const codigoTrabajo = z.string().trim().regex(/^TR-\d{4}-\d{5}$/i, 'El código tiene la forma TR-2026-00001.');
 const codigoTicket = z.string().trim().regex(/^TK-\d{4}-\d{5}$/i, 'El código tiene la forma TK-2026-00001.');
-const datosPieza = z.record(z.string().max(40), z.union([z.string().max(200), z.number()])).default({});
+const datosPieza = z.record(z.string().max(40), z.union([z.string().max(200), z.number()]))
+  .refine(r => Object.keys(r).length <= 30, 'Demasiados datos adicionales.')
+  .default({});
 
 const esquemaNuevo = z.object({
   plantillaId: z.coerce.number({ error: 'Elija el flujo.' }).int().positive('Elija el flujo.'),
@@ -41,9 +43,11 @@ const esquemaCambios = z.object({
   implicados: z.array(id).max(20).optional(),
 });
 
+const ESTADOS_TRABAJO = new Set(Object.keys(Trabajos.ESTADOS));
 const esquemaFiltros = z.object({
   estado: z.union([z.string(), z.array(z.string())]).optional()
-    .transform(v => (v === undefined ? undefined : (Array.isArray(v) ? v : v.split(',')).filter(Boolean))),
+    .transform(v => (v === undefined ? undefined : (Array.isArray(v) ? v : v.split(',')).filter(Boolean)))
+    .refine(v => !v || v.every(e => ESTADOS_TRABAJO.has(e)), 'Estado de trabajo no válido.'),
   texto: z.string().trim().max(100).optional(),
   mias: z.enum(['1', 'true']).optional().transform(v => !!v),
   ticket: codigoTicket.optional(),
@@ -90,7 +94,7 @@ const actual = (req: Request): Trabajos.Usuario => ({
   personaId: req.usuario!.persona_id,
   roles: req.usuario!.roles,
   permisos: req.usuario!.permisos,
-  ip: req.ip ?? null,
+  ip: limpiarIp(req.ip),
 });
 const codigo = (req: Request) => codigoTrabajo.parse(req.params.codigo);
 

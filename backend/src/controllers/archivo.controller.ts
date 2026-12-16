@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import * as Archivos from '../services/archivo.service.js';
 import type { Usuario } from '../services/trabajo.service.js';
+import { drenar, limpiarCabecera, limpiarIp } from '../utils/validacion.js';
 
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, 'Identificador no válido.');
 const codigoTrabajo = z.string().trim().regex(/^TR-\d{4}-\d{5}$/i, 'El código tiene la forma TR-2026-00001.');
@@ -23,7 +24,7 @@ const actual = (req: Request): Usuario => ({
   personaId: req.usuario!.persona_id,
   roles: req.usuario!.roles,
   permisos: req.usuario!.permisos,
-  ip: req.ip ?? null,
+  ip: limpiarIp(req.ip),
 });
 
 export async function almacen(req: Request, res: Response) {
@@ -36,15 +37,6 @@ export async function iniciar(req: Request, res: Response) {
 
 export async function estado(req: Request, res: Response) {
   res.json(await Archivos.estadoSubida(actual(req), uuid.parse(req.params.uuid)));
-}
-
-/** Termina de leer lo que el navegador está enviando antes de responderle con un rechazo. */
-function drenar(req: Request) {
-  if (req.readableEnded || req.destroyed) return Promise.resolve();
-  return new Promise<void>(listo => {
-    req.on('end', listo).on('close', listo).on('error', () => listo());
-    req.resume();
-  });
 }
 
 /** El cuerpo es la parte del archivo tal cual (sin JSON): se escribe a medida que llega. */
@@ -74,7 +66,12 @@ export async function cancelar(req: Request, res: Response) {
 
 function enviar(modo: 'ver' | 'miniatura') {
   return async (req: Request, res: Response, next: NextFunction) => {
-    const a = await Archivos.abrir(actual(req), uuid.parse(req.params.uuid), modo === 'ver' && req.query.descargar === '1' ? 'descargar' : modo);
+    const a = await Archivos.abrir(
+      actual(req),
+      uuid.parse(req.params.uuid),
+      modo === 'ver' && req.query.descargar === '1' ? 'descargar' : modo,
+      limpiarCabecera(req.get('user-agent'), 300),
+    );
     res.type(a.mime);
     res.setHeader('Content-Disposition', `${a.adjunto ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(a.nombre)}`);
     // El contenido de un archivo no cambia nunca (cada subida tiene su propio identificador)

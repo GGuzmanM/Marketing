@@ -78,11 +78,13 @@ function Formulario({ t, opciones, catalogos, alCerrar, alGuardar }: {
 
   const enviar = async (e: FormEvent) => {
     e.preventDefault();
+    if (d.titulo.trim().length < 5) return setError('El título debe tener al menos 5 caracteres.');
     setError('');
     setEnviando(true);
     try {
       await api.put(`/trabajos/${t.codigo}`, {
-        ...d, usaIa, implicados,
+        ...d, usaIa,
+        implicados: implicados.filter(id => String(id) !== d.responsablePersonaId),
         datos: Object.fromEntries(campos.map(c => [c.clave, datos[c.clave] ?? '']).filter(([, v]) => v !== '')),
         ...(t.permisos.dirigir ? { confidencial } : { responsablePersonaId: undefined }),
       });
@@ -113,7 +115,11 @@ function Formulario({ t, opciones, catalogos, alCerrar, alGuardar }: {
       <div className="fila">
         {t.permisos.dirigir && (
           <Campo etiqueta="Responsable">
-            <select value={d.responsablePersonaId} onChange={cambiar('responsablePersonaId')}>
+            <select value={d.responsablePersonaId} onChange={e => {
+              const nuevo = e.target.value;
+              setD({ ...d, responsablePersonaId: nuevo });
+              setImplicados(prev => prev.filter(id => String(id) !== nuevo));
+            }}>
               {catalogos?.responsables?.map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
             </select>
           </Campo>

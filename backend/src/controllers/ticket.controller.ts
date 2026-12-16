@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { fechaISO } from '../utils/validacion.js';
+import { drenar, fechaISO, limpiarIp } from '../utils/validacion.js';
 import * as Tickets from '../services/ticket.service.js';
 import * as Archivos from '../services/archivo.service.js';
 import { invalido } from '../utils/errores.js';
@@ -36,9 +36,11 @@ const esquemaInterno = esquemaSolicitud.extend({
 
 const esquemaCodigo = z.string().trim().regex(/^TK-\d{4}-\d{5}$/i, 'El código tiene la forma TK-2026-00001.');
 
+const ESTADOS_VALIDOS = new Set(Object.keys(Tickets.ESTADOS));
 const esquemaFiltros = z.object({
   estado: z.union([z.string(), z.array(z.string())]).optional()
-    .transform(v => (v === undefined ? undefined : (Array.isArray(v) ? v : v.split(',')).filter(Boolean))),
+    .transform(v => (v === undefined ? undefined : (Array.isArray(v) ? v : v.split(',')).filter(Boolean)))
+    .refine(v => !v || v.every(e => ESTADOS_VALIDOS.has(e)), 'Estado de solicitud no válido.'),
   texto: z.string().trim().max(100).optional(),
   mias: z.enum(['1', 'true']).optional().transform(v => !!v),
 });
@@ -86,13 +88,13 @@ const actual = (req: Request): Tickets.UsuarioActual => ({
   id: req.usuario!.id,
   personaId: req.usuario!.persona_id,
   permisos: req.usuario!.permisos,
-  ip: req.ip ?? null,
+  ip: limpiarIp(req.ip),
 });
 
 export async function crearPublica(req: Request, res: Response) {
   const { sitioWeb, ...datos } = esquemaSolicitud.parse(req.body);
   if (sitioWeb?.trim()) throw invalido('No se pudo enviar la solicitud.');
-  const creada = await Tickets.crearDesdeFormulario(datos, req.ip ?? null);
+  const creada = await Tickets.crearDesdeFormulario(datos, limpiarIp(req.ip));
   // direccion: con qué dirección armar el enlace de seguimiento (null = la misma con la que entró)
   res.status(201).json({ ...creada, direccion: direccionPublica(req) });
 }
@@ -104,22 +106,13 @@ export async function consultarPublica(req: Request, res: Response) {
 export async function validarPublica(req: Request, res: Response) {
   const codigo = esquemaCodigo.parse(req.params.codigo);
   const d = esquemaValidacionPublica.parse(req.body);
-  res.json(await Tickets.validarPublico(codigo, d.clave, d.resultado, d.comentario, req.ip ?? null));
+  res.json(await Tickets.validarPublico(codigo, d.clave, d.resultado, d.comentario, limpiarIp(req.ip)));
 }
 
 export async function responderPublica(req: Request, res: Response) {
   const codigo = esquemaCodigo.parse(req.params.codigo);
   const d = esquemaRespuestaPublica.parse(req.body);
-  res.json(await Tickets.responderPublico(codigo, d.clave, d.respuesta, req.ip ?? null));
-}
-
-/** Termina de leer lo que el navegador está enviando antes de responderle con un rechazo. */
-function drenar(req: Request) {
-  if (req.readableEnded || req.destroyed) return Promise.resolve();
-  return new Promise<void>(listo => {
-    req.on('end', listo).on('close', listo).on('error', () => listo());
-    req.resume();
-  });
+  res.json(await Tickets.responderPublico(codigo, d.clave, d.respuesta, limpiarIp(req.ip)));
 }
 
 /**
@@ -132,7 +125,7 @@ export async function adjuntarPublica(req: Request, res: Response) {
       codigo: req.params.codigo, clave: req.get('x-clave'), nombre: nombreDeCabecera(req.get('x-nombre')),
       declarado: req.get('content-length'),
     });
-    res.status(201).json(await Archivos.guardarAdjuntoSolicitante({ ...d, ip: req.ip ?? null }, req));
+    res.status(201).json(await Archivos.guardarAdjuntoSolicitante({ ...d, ip: limpiarIp(req.ip) }, req));
   } catch (e) {
     await drenar(req);
     throw e;
@@ -140,7 +133,7 @@ export async function adjuntarPublica(req: Request, res: Response) {
 }
 
 function nombreDeCabecera(valor: string | undefined) {
-  try { return decodeURIComponent(valor ?? ''); } catch { return ''; }
+  try { return decodeURIComponent(valor ?? '').replace(/\u0000/g, ''); } catch { return ''; }
 }
 
 export async function registrarInterno(req: Request, res: Response) {

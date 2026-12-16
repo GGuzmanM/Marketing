@@ -5,29 +5,56 @@ export class ErrorApi extends Error {
   }
 }
 
-async function pedir<T>(metodo: string, ruta: string, cuerpo?: unknown): Promise<T> {
+let alExpirarSesion: (() => void) | null = null;
+export function registrarAlExpirarSesion(fn: (() => void) | null) { alExpirarSesion = fn; }
+
+const cacheLectura = new Map<string, { datos: unknown; expira: number }>();
+export function invalidarCacheApi(prefijo?: string) {
+  if (!prefijo) { cacheLectura.clear(); return; }
+  for (const k of cacheLectura.keys()) {
+    if (k.startsWith(prefijo)) cacheLectura.delete(k);
+  }
+}
+
+async function pedir<T>(metodo: string, ruta: string, cuerpo?: unknown, signal?: AbortSignal): Promise<T> {
   let r: Response;
   try {
     r = await fetch(`/api${ruta}`, {
       method: metodo,
       credentials: 'same-origin',
+      signal,
       headers: cuerpo === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
     });
-  } catch {
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e;
     throw new ErrorApi(0, 'No hay conexión con el sistema. Revise la red e intente de nuevo.');
   }
   const datos = await r.json().catch(() => ({}));
-  if (!r.ok) throw new ErrorApi(r.status, datos.mensaje ?? 'Ocurrió un error.', datos.error, datos.campos);
+  if (!r.ok) {
+    if (r.status === 401 && !ruta.startsWith('/auth/login') && !ruta.startsWith('/auth/yo') && !ruta.startsWith('/publico/')) {
+      alExpirarSesion?.();
+    }
+    throw new ErrorApi(r.status, datos.mensaje ?? 'Ocurrió un error.', datos.error, datos.campos);
+  }
   return datos as T;
 }
 
 export const api = {
-  get: <T>(ruta: string) => pedir<T>('GET', ruta),
-  post: <T>(ruta: string, cuerpo?: unknown) => pedir<T>('POST', ruta, cuerpo ?? {}),
-  put: <T>(ruta: string, cuerpo?: unknown) => pedir<T>('PUT', ruta, cuerpo ?? {}),
-  borrar: <T>(ruta: string) => pedir<T>('DELETE', ruta),
+  get: <T>(ruta: string, signal?: AbortSignal) => pedir<T>('GET', ruta, undefined, signal),
+  getCacheado: async <T>(ruta: string, ttlMs = 120_000, signal?: AbortSignal): Promise<T> => {
+    const guardado = cacheLectura.get(ruta);
+    if (guardado && guardado.expira > Date.now()) return guardado.datos as T;
+    const datos = await pedir<T>('GET', ruta, undefined, signal);
+    cacheLectura.set(ruta, { datos, expira: Date.now() + ttlMs });
+    return datos;
+  },
+  post: <T>(ruta: string, cuerpo?: unknown, signal?: AbortSignal) => pedir<T>('POST', ruta, cuerpo ?? {}, signal),
+  put: <T>(ruta: string, cuerpo?: unknown, signal?: AbortSignal) => pedir<T>('PUT', ruta, cuerpo ?? {}, signal),
+  borrar: <T>(ruta: string, signal?: AbortSignal) => pedir<T>('DELETE', ruta, undefined, signal),
 };
+
+export const esAborto = (err: unknown) => err instanceof DOMException && err.name === 'AbortError';
 
 // ---- Tipos compartidos con el servidor ----
 export interface Usuario {

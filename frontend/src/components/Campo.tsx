@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { hoyISO } from '../services/formato';
 import { Personaje, type NombrePersonaje } from './Personaje';
 
 /** Etiqueta + control + ayuda o error, siempre con el mismo formato. */
@@ -9,7 +10,7 @@ export function Campo({ etiqueta, ayuda, error, obligatorio, children }: {
     <label className={`campo${error ? ' campo-error' : ''}`}>
       <span className="campo-etiqueta">{etiqueta}{obligatorio && <span className="obligatorio"> *</span>}</span>
       {children}
-      {error ? <span className="campo-mensaje">{error}</span> : ayuda && <span className="campo-ayuda">{ayuda}</span>}
+      {error ? <span className="campo-mensaje" role="alert">{error}</span> : ayuda && <span className="campo-ayuda">{ayuda}</span>}
     </label>
   );
 }
@@ -42,7 +43,7 @@ export function Equipo({ nombres, max = 3, chico = true }: { nombres: string[]; 
   const resto = nombres.length - visibles.length;
   return (
     <span className="equipo" title={nombres.join(', ')}>
-      {visibles.map(n => <Avatar key={n} nombre={n} chico={chico} />)}
+      {visibles.map((n, i) => <Avatar key={`${n}-${i}`} nombre={n} chico={chico} />)}
       {resto > 0 && <span className={`avatar avatar-mas ${chico ? 'avatar-chico' : ''}`} aria-hidden="true">+{resto}</span>}
     </span>
   );
@@ -55,26 +56,40 @@ export function nombresEquipo(responsable: string, equipo: string[]) {
   return equipo.length === 1 ? `${primero(responsable)} y ${primero(equipo[0])}` : `${primero(responsable)} y ${equipo.length} más`;
 }
 
-/** Número que sube hasta su valor al aparecer. Si la persona pidió menos movimiento, se muestra de frente. */
+/** Número que sube suavemente con requestAnimationFrame desde el valor anterior. */
 export function Numero({ valor }: { valor: number | undefined }) {
-  const [visto, setVisto] = useState(0);
+  const [visto, setVisto] = useState(valor ?? 0);
+  const previoRef = useRef(0);
+
   useEffect(() => {
     if (valor === undefined) return;
-    if (valor <= 0 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setVisto(valor); return; }
-    const inicio = Date.now();
-    const reloj = setInterval(() => {
-      const avance = Math.min(1, (Date.now() - inicio) / 450);
-      setVisto(Math.round(valor * (1 - (1 - avance) ** 3)));
-      if (avance >= 1) clearInterval(reloj);
-    }, 30);
-    return () => clearInterval(reloj);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      previoRef.current = valor;
+      setVisto(valor);
+      return;
+    }
+    const desde = previoRef.current;
+    const diferencia = valor - desde;
+    if (diferencia === 0) { setVisto(valor); return; }
+    const inicio = performance.now();
+    let cuadro = 0;
+    const paso = (ahora: number) => {
+      const avance = Math.min(1, (ahora - inicio) / 420);
+      const actual = Math.round(desde + diferencia * (1 - (1 - avance) ** 3));
+      setVisto(actual);
+      if (avance < 1) cuadro = requestAnimationFrame(paso);
+      else previoRef.current = valor;
+    };
+    cuadro = requestAnimationFrame(paso);
+    return () => cancelAnimationFrame(cuadro);
   }, [valor]);
+
   return <>{valor === undefined ? '–' : visto}</>;
 }
 
 /** Días entre hoy y una fecha (negativo = ya pasó). */
 const diasHasta = (fecha: string) => {
-  const hoy = new Date(`${new Date().toLocaleDateString('en-CA')}T12:00:00`);
+  const hoy = new Date(`${hoyISO()}T12:00:00`);
   return Math.round((new Date(`${fecha.slice(0, 10)}T12:00:00`).getTime() - hoy.getTime()) / 86_400_000);
 };
 

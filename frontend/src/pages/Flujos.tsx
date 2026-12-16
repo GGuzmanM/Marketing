@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, type OpcionesTrabajo } from '../services/api';
-import { Esqueleto } from '../components/Campo';
+import { api, esAborto, type OpcionesTrabajo } from '../services/api';
+import { Esqueleto, Vacio } from '../components/Campo';
 import { Icono, type NombreIcono } from '../components/Icono';
 import { Cabecera, contar } from '../components/Cabecera';
 
@@ -17,7 +17,11 @@ export function Flujos() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api.get<OpcionesTrabajo>('/trabajos/opciones').then(setOpciones).catch(e => setError(e.message));
+    const ctrl = new AbortController();
+    api.getCacheado<OpcionesTrabajo>('/trabajos/opciones', 120_000, ctrl.signal)
+      .then(setOpciones)
+      .catch(e => { if (!esAborto(e)) setError(e.message); });
+    return () => ctrl.abort();
   }, []);
 
   return (
@@ -28,6 +32,13 @@ export function Flujos() {
       </Cabecera>
       {error && <p className="aviso aviso-error">{error}</p>}
       {!opciones && !error && <div className="tarjeta"><Esqueleto lineas={6} /></div>}
+      {opciones && opciones.plantillas.length === 0 && (
+        <div className="tarjeta">
+          <Vacio personaje="tono" titulo="Aún no hay flujos configurados" icono={<Icono nombre="flujo" tamano={40} />}>
+            TI configurará las plantillas de etapas y niveles de aprobación para el equipo.
+          </Vacio>
+        </div>
+      )}
       <div className="flujos">
         {opciones?.plantillas.map(p => {
           const conAprobacion = p.etapas.filter(e => e.niveles.length > 0).length;

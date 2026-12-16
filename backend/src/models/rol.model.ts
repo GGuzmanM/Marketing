@@ -57,20 +57,42 @@ export async function buscarAsignacion(c: Consulta, id: number) {
   return rows[0] ?? null;
 }
 
+/** ¿El usuario ya tiene este mismo rol en un rango de fechas que se solapa? */
+export async function tieneSolapamiento(
+  c: Consulta, usuarioId: number, rol: string, desde: string | null, hasta: string | null,
+) {
+  const { rows } = await c.query(
+    `select 1
+       from seg.usuario_rol ur join seg.rol r on r.id = ur.rol_id
+      where ur.usuario_id = $1 and r.codigo = $2
+        and (ur.vigente_hasta is null or ur.vigente_hasta >= coalesce($3::date, current_date))
+        and ($4::date is null or ur.vigente_desde <= $4::date)
+      limit 1`,
+    [usuarioId, rol, desde, hasta],
+  );
+  return rows.length > 0;
+}
+
 /**
  * Retira un rol desde hoy. Si la asignación empezaba hoy o en el futuro se elimina
  * (la auditoría guarda la fila borrada); si no, se cierra con fecha de ayer para conservar el historial.
+ * Devuelve false si la asignación ya estaba vencida.
  */
-export async function retirar(c: Consulta, id: number, motivo: string | null) {
-  await c.query(
-    `update seg.usuario_rol set motivo = coalesce($2, motivo) where id = $1`, [id, motivo]);
-  const r = await c.query(
-    `update seg.usuario_rol set vigente_hasta = current_date - 1
+export async function retirar(c: Consulta, id: number, motivo: string | null): Promise<boolean> {
+  const cerrada = await c.query(
+    `update seg.usuario_rol
+        set vigente_hasta = current_date - 1,
+            motivo = coalesce($2, motivo)
       where id = $1 and vigente_desde < current_date and (vigente_hasta is null or vigente_hasta >= current_date)
       returning id`,
+    [id, motivo],
+  );
+  if (cerrada.rows.length) return true;
+  const eliminada = await c.query(
+    `delete from seg.usuario_rol where id = $1 and vigente_desde >= current_date returning id`,
     [id],
   );
-  if (!r.rows.length) await c.query(`delete from seg.usuario_rol where id = $1 and vigente_desde >= current_date`, [id]);
+  return eliminada.rows.length > 0;
 }
 
 /** Cuántos usuarios activos tienen hoy el rol, sin contar una asignación dada. */

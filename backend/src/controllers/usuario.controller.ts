@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { fechaISO } from '../utils/validacion.js';
+import { fechaISO, limpiarCabecera, limpiarIp } from '../utils/validacion.js';
 import * as Usuarios from '../services/usuario.service.js';
 import { prohibido } from '../utils/errores.js';
 
@@ -46,8 +46,8 @@ const esquemaDelegacion = z.object({
 const admin = (req: Request): Usuarios.Admin => ({
   id: req.usuario!.id,
   personaId: req.usuario!.persona_id,
-  ip: req.ip ?? null,
-  agente: req.get('user-agent')?.slice(0, 300) ?? null,
+  ip: limpiarIp(req.ip),
+  agente: limpiarCabecera(req.get('user-agent'), 300),
 });
 
 export async function listar(req: Request, res: Response) {
@@ -111,11 +111,9 @@ export async function desbloquear(req: Request, res: Response) {
 const gestionaUsuarios = (req: Request) => req.usuario!.permisos.includes('usuario.gestionar');
 
 export async function listarDelegaciones(req: Request, res: Response) {
-  const todas = await Usuarios.listarDelegaciones(req.query.activas === '1');
-  const pid = req.usuario!.persona_id;
-  res.json({
-    delegaciones: gestionaUsuarios(req) ? todas : todas.filter(d => d.titular_persona_id === pid || d.delegado_persona_id === pid),
-  });
+  const soloActivas = req.query.activas === '1';
+  const filtroPersona = gestionaUsuarios(req) ? undefined : req.usuario!.persona_id;
+  res.json({ delegaciones: await Usuarios.listarDelegaciones(soloActivas, filtroPersona) });
 }
 
 export async function crearDelegacion(req: Request, res: Response) {
@@ -127,8 +125,8 @@ export async function crearDelegacion(req: Request, res: Response) {
 export async function anularDelegacion(req: Request, res: Response) {
   const delegacionId = id.parse(req.params.id);
   if (!gestionaUsuarios(req)) {
-    const propias = await Usuarios.listarDelegaciones(true);
-    if (!propias.some(d => d.id === delegacionId && d.titular_persona_id === req.usuario!.persona_id)) throw prohibido();
+    const d = await Usuarios.buscarDelegacion(delegacionId);
+    if (!d || !d.activo || d.titular_persona_id !== req.usuario!.persona_id) throw prohibido();
   }
   await Usuarios.anularDelegacion(admin(req), delegacionId, z.object({ motivo }).parse(req.body ?? {}).motivo);
   res.json({ ok: true });

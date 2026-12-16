@@ -37,6 +37,7 @@ export async function crearUsuario(datos: DatosUsuarioNuevo, ctx: Contexto = {})
 export interface Admin { id: number; personaId: number; ip: string | null; agente: string | null }
 
 const ROL_ADMIN = 'admin_ti';
+const LOCK_ADMIN = 741852963;
 const ctx = (a: Admin, motivo?: string | null): Contexto => ({ usuarioId: a.id, ip: a.ip, motivo: motivo ?? null });
 
 export function listarPersonas(f: { texto?: string; incluirInactivos?: boolean }) {
@@ -60,20 +61,19 @@ export async function detallePersona(id: number) {
   return {
     persona: p,
     roles: p.usuario_id ? await Rol.asignaciones(db, p.usuario_id) : [],
-    delegaciones: (await Delegacion.listar(db, false))
-      .filter(d => d.titular_persona_id === id || d.delegado_persona_id === id),
+    delegaciones: await Delegacion.listar(db, false, id),
   };
 }
 
 export interface DatosCuenta { usuario: string; roles: string[] }
 
-async function crearCuentaEn(c: Consulta, a: Admin, personaId: number, cuenta: DatosCuenta) {
-  if (!cuenta.roles.length) throw invalido('Asigne al menos un rol a la cuenta.');
+async function crearCuentaEn(c: Consulta, a: Admin, personaId: number, cuenta: DatosCuenta, temporal: string, hash: string) {
+  const roles = [...new Set(cuenta.roles)];
+  if (!roles.length) throw invalido('Asigne al menos un rol a la cuenta.');
   const existe = await Usuario.buscarPorUsuario(c, cuenta.usuario);
   if (existe) throw new ErrorApp(409, 'Ese nombre de usuario ya está en uso.', 'duplicado');
-  const temporal = contrasenaTemporal();
-  const usuarioId = await Usuario.crearCuenta(c, personaId, cuenta.usuario, await hashContrasena(temporal));
-  for (const rol of cuenta.roles) {
+  const usuarioId = await Usuario.crearCuenta(c, personaId, cuenta.usuario, hash);
+  for (const rol of roles) {
     if (!(await Rol.asignar(c, usuarioId, rol, null, null, 'Cuenta nueva'))) throw invalido(`El rol "${rol}" no existe.`);
     await Evento.registrar(c, { tipo: 'rol_asignado', usuarioId, ip: a.ip, agente: a.agente, detalle: { rol, por: a.id } });
   }
@@ -81,20 +81,25 @@ async function crearCuentaEn(c: Consulta, a: Admin, personaId: number, cuenta: D
 }
 
 /** Registra a una persona (con o sin cuenta de acceso). La contraseña temporal se muestra una sola vez. */
-export function crearPersona(a: Admin, datos: Persona.DatosPersona, cuenta: DatosCuenta | null) {
+export async function crearPersona(a: Admin, datos: Persona.DatosPersona, cuenta: DatosCuenta | null) {
+  // bcrypt fuera de la transacción para no retener conexiones del pool
+  const temporal = cuenta ? contrasenaTemporal() : '';
+  const hash = cuenta ? await hashContrasena(temporal) : '';
   return conContexto(ctx(a, 'Alta de persona'), async c => {
     const personaId = await Persona.crear(c, datos);
-    const acceso = cuenta ? await crearCuentaEn(c, a, personaId, cuenta) : null;
+    const acceso = cuenta ? await crearCuentaEn(c, a, personaId, cuenta, temporal, hash) : null;
     return { personaId, ...acceso };
   });
 }
 
-export function crearCuenta(a: Admin, personaId: number, cuenta: DatosCuenta) {
+export async function crearCuenta(a: Admin, personaId: number, cuenta: DatosCuenta) {
+  const temporal = contrasenaTemporal();
+  const hash = await hashContrasena(temporal);
   return conContexto(ctx(a, 'Alta de cuenta'), async c => {
     const p = await exigirPersona(c, personaId);
     if (p.usuario_id) throw new ErrorApp(409, 'Esta persona ya tiene una cuenta.', 'duplicado');
     if (!p.activo) throw invalido('La persona está inactiva.');
-    return crearCuentaEn(c, a, personaId, cuenta);
+    return crearCuentaEn(c, a, personaId, cuenta, temporal, hash);
   });
 }
 
@@ -106,7 +111,10 @@ export function actualizarPersona(a: Admin, personaId: number, datos: Persona.Da
       if (p.usuario_id) await protegerUltimoAdmin(c, null, p.usuario_id);
     }
     await Persona.actualizar(c, personaId, datos);
-    if (!datos.activo && p.usuario_id) await Sesion.revocarOtras(c, p.usuario_id, null);
+    if (!datos.activo && p.usuario_id) {
+      if (p.cuenta_activa) await Usuario.cambiarActivo(c, p.usuario_id, false);
+      await Sesion.revocarOtras(c, p.usuario_id, null);
+    }
   });
 }
 
@@ -116,8 +124,9 @@ async function exigirCuenta(c: Consulta, personaId: number) {
   return { ...p, usuario_id: p.usuario_id };
 }
 
-/** Evita dejar el sistema sin ningún Administrador TI activo. */
+/** Evita dejar el sistema sin ningún Administrador TI activo (serializado con bloqueo transaccional). */
 async function protegerUltimoAdmin(c: Consulta, asignacionId: number | null, usuarioId: number | null) {
+  await c.query('select pg_advisory_xact_lock($1)', [LOCK_ADMIN]);
   if (await Rol.contarVigentes(c, ROL_ADMIN, asignacionId, usuarioId) === 0) {
     throw new ErrorApp(409, 'Debe quedar al menos un Administrador TI activo.', 'ultimo_admin');
   }
@@ -141,6 +150,9 @@ export function asignarRol(
   if (d.hasta && d.desde && d.hasta < d.desde) throw invalido('La fecha final no puede ser anterior a la inicial.');
   return conContexto(ctx(a, d.motivo), async c => {
     const p = await exigirCuenta(c, personaId);
+    if (await Rol.tieneSolapamiento(c, p.usuario_id, d.rol, d.desde, d.hasta)) {
+      throw new ErrorApp(409, 'Esta persona ya tiene ese rol asignado en esas fechas.', 'duplicado');
+    }
     const id = await Rol.asignar(c, p.usuario_id, d.rol, d.desde, d.hasta, d.motivo);
     if (!id) throw invalido('Ese rol no existe.');
     await Evento.registrar(c, {
@@ -157,7 +169,8 @@ export function retirarRol(a: Admin, personaId: number, asignacionId: number, mo
     const asig = await Rol.buscarAsignacion(c, asignacionId);
     if (!asig || asig.usuario_id !== p.usuario_id) throw noEncontrado('No existe esa asignación.');
     if (asig.rol === ROL_ADMIN) await protegerUltimoAdmin(c, asignacionId, null);
-    await Rol.retirar(c, asignacionId, motivo);
+    const retirada = await Rol.retirar(c, asignacionId, motivo);
+    if (!retirada) throw new ErrorApp(409, 'Esa asignación de rol ya había vencido.', 'estado');
     await Evento.registrar(c, {
       tipo: 'rol_retirado', usuarioId: p.usuario_id, ip: a.ip, agente: a.agente,
       detalle: { rol: asig.rol, motivo, por: a.id },
@@ -166,11 +179,12 @@ export function retirarRol(a: Admin, personaId: number, asignacionId: number, mo
 }
 
 /** Nueva contraseña temporal: se muestra una sola vez y se cierran las sesiones abiertas. */
-export function reiniciarContrasena(a: Admin, personaId: number) {
+export async function reiniciarContrasena(a: Admin, personaId: number) {
+  const temporal = contrasenaTemporal();
+  const hash = await hashContrasena(temporal);
   return conContexto(ctx(a, 'Reinicio de contraseña'), async c => {
     const p = await exigirCuenta(c, personaId);
-    const temporal = contrasenaTemporal();
-    await Usuario.cambiarContrasena(c, p.usuario_id, await hashContrasena(temporal), true);
+    await Usuario.cambiarContrasena(c, p.usuario_id, hash, true);
     await Usuario.desbloquear(c, p.usuario_id);
     await Sesion.revocarOtras(c, p.usuario_id, null);
     await Evento.registrar(c, { tipo: 'reseteo_contrasena', usuarioId: p.usuario_id, ip: a.ip, agente: a.agente, detalle: { por: a.id } });
@@ -189,8 +203,12 @@ export function desbloquear(a: Admin, personaId: number) {
 // ---------------------------------------------------------------------
 // Delegaciones
 // ---------------------------------------------------------------------
-export function listarDelegaciones(soloActivas: boolean) {
-  return Delegacion.listar(bd(), soloActivas);
+export function listarDelegaciones(soloActivas: boolean, personaId?: number) {
+  return Delegacion.listar(bd(), soloActivas, personaId);
+}
+
+export function buscarDelegacion(id: number) {
+  return Delegacion.buscarPorId(bd(), id);
 }
 
 export function crearDelegacion(

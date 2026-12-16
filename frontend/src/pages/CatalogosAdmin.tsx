@@ -1,12 +1,13 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api } from '../services/api';
+import { api, invalidarCacheApi } from '../services/api';
 import { useSesion } from '../services/sesion';
 import { Campo, Esqueleto, Vacio } from '../components/Campo';
 import { Icono, type NombreIcono } from '../components/Icono';
 import { Cabecera, Resumen, contar } from '../components/Cabecera';
 import { useAvisos } from '../components/Avisos';
+import { useDialogo } from '../components/Dialogo';
 
 interface CampoDef {
   nombre: string; etiqueta: string;
@@ -141,11 +142,13 @@ function Lista({ def, alCambiar }: { def: Def; alCambiar: () => void }) {
   const { puede } = useSesion();
   const esTI = puede('catalogo.gestionar');
   const avisar = useAvisos();
+  const { confirmar } = useDialogo();
   const p = presentacionDe(def.clave);
   const [datos, setDatos] = useState<{ filas: Fila[]; referencias: Referencias } | null>(null);
   const [editando, setEditando] = useState<Fila | 'nuevo' | null>(null);
   const [ver, setVer] = useState<(typeof FILTROS)[number]['clave']>('activos');
   const [texto, setTexto] = useState('');
+  const [cambiandoId, setCambiandoId] = useState<number | null>(null);
   const [error, setError] = useState('');
 
   const cargar = useCallback(() => {
@@ -180,11 +183,15 @@ function Lista({ def, alCambiar }: { def: Def; alCambiar: () => void }) {
     && (!buscado || def.campos.some(c => enTexto(c, f[c.nombre]).toLowerCase().includes(buscado))),
   ), [todas, ver, buscado, def.campos, enTexto]);
 
-  /** Las filas en el orden en que se dibujan: por grupo, o con las subáreas debajo de su área. */
+  /** Las filas en el orden en que se dibujan: por grupo (incluyendo sin grupo), o con subáreas debajo de su área. */
   const bloques = useMemo(() => {
     if (campoGrupo) {
-      return (campoGrupo.opciones ?? []).map(o => ({ titulo: o.etiqueta, filas: visibles.filter(f => f[campoGrupo.nombre] === o.valor).map(f => ({ f, hija: false })) }))
-        .filter(b => b.filas.length);
+      const opciones = campoGrupo.opciones ?? [];
+      const conocidos = new Set(opciones.map(o => o.valor));
+      const grupos = opciones.map(o => ({ titulo: o.etiqueta, filas: visibles.filter(f => f[campoGrupo.nombre] === o.valor).map(f => ({ f, hija: false })) }));
+      const otros = visibles.filter(f => !conocidos.has(String(f[campoGrupo.nombre] ?? ''))).map(f => ({ f, hija: false }));
+      if (otros.length) grupos.push({ titulo: 'Otros', filas: otros });
+      return grupos.filter(b => b.filas.length);
     }
     if (esArbol) {
       const ids = new Set(visibles.map(f => f.id));
@@ -205,18 +212,32 @@ function Lista({ def, alCambiar }: { def: Def; alCambiar: () => void }) {
   };
 
   const cambiarActivo = async (f: Fila) => {
+    if (cambiandoId !== null) return;
+    if (f.activo) {
+      const ok = await confirmar({
+        titulo: `Desactivar "${nombreDe(f)}"`,
+        texto: 'Dejará de aparecer en los formularios nuevos, pero se conserva en el historial.',
+        aceptar: 'Desactivar',
+        peligro: true,
+      });
+      if (!ok) return;
+    }
     setError('');
+    setCambiandoId(f.id);
     try {
       await api.put(`/catalogos/admin/${def.clave}/${f.id}`, { activo: !f.activo });
+      invalidarCacheApi();
       avisar(f.activo ? 'Desactivado: ya no se ofrece en los formularios.' : 'Activado: vuelve a ofrecerse en los formularios.');
       cargar();
       alCambiar();
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      setCambiandoId(null);
     }
   };
 
-  const alGuardar = () => { setEditando(null); avisar('Guardado.'); cargar(); alCambiar(); };
+  const alGuardar = () => { invalidarCacheApi(); setEditando(null); avisar('Guardado.'); cargar(); alCambiar(); };
   const nombreDe = (f: Fila) => String(f.nombre ?? f.codigo ?? `N.º ${f.id}`);
   const padreDe = (f: Fila) => datos?.referencias.area?.find(r => r.id === f.area_padre_id)?.nombre;
 
@@ -234,7 +255,7 @@ function Lista({ def, alCambiar }: { def: Def; alCambiar: () => void }) {
           <div className="herramientas">
             <div className="pestanas" role="tablist" aria-label="Qué registros ver">
               {FILTROS.map(f => (
-                <button key={f.clave} className={ver === f.clave ? 'activa' : ''} onClick={() => setVer(f.clave)}>
+                <button key={f.clave} type="button" role="tab" aria-selected={ver === f.clave} className={ver === f.clave ? 'activa' : ''} onClick={() => setVer(f.clave)}>
                   {f.texto}<span className="cuenta">{cuentas[f.clave]}</span>
                 </button>
               ))}

@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { api, type TrabajoResumen } from '../services/api';
-import { ESTADOS_TRABAJO, ESTADOS_VERSION, hoyISO, verFecha, verFechaHora } from '../services/formato';
+import { api, esAborto, type TrabajoResumen } from '../services/api';
+import { ESTADOS_TRABAJO, ESTADOS_VERSION, guardarLocal, hoyISO, leerLocal, verFecha, verFechaHora } from '../services/formato';
 import { Equipo, Esqueleto, EstadoEtiqueta, Plazo, Vacio, nombresEquipo } from '../components/Campo';
 import { Cabecera, Resumen, contar } from '../components/Cabecera';
 import { Icono } from '../components/Icono';
@@ -34,14 +34,17 @@ export function Trabajos() {
   const { puede } = useSesion();
   const navegar = useNavigate();
   const [params, setParams] = useSearchParams();
-  const vista = params.get('vista') ?? localStorage.getItem('mkt_vista_trabajos') ?? 'tablero';
+  const vista = params.get('vista') ?? leerLocal('mkt_vista_trabajos') ?? 'tablero';
   const filtro = FILTROS.find(f => f.clave === params.get('ver')) ?? FILTROS[0];
   const mias = params.get('mias') === '1';
+  const rapido = params.get('rapido') ?? '';
   const buscado = params.get('q') ?? '';
   const [texto, setTexto] = useState(buscado);
   const [trabajos, setTrabajos] = useState<TrabajoResumen[] | null>(null);
   const [guiones, setGuiones] = useState<Guion[] | null>(null);
   const [error, setError] = useState('');
+
+  useEffect(() => { setTexto(buscado); }, [buscado]);
 
   const cambiar = (clave: string, valor: string | null) =>
     setParams(p => { if (valor) p.set(clave, valor); else p.delete(clave); return p; }, { replace: true });
@@ -53,34 +56,47 @@ export function Trabajos() {
 
   useEffect(() => {
     setError('');
-    let vigente = true;
+    const ctrl = new AbortController();
     if (vista === 'guiones') {
-      if (buscado.length < 3) { setGuiones(null); return; }
-      api.get<{ resultados: Guion[] }>(`/trabajos/guiones?texto=${encodeURIComponent(buscado)}`)
-        .then(r => { if (vigente) setGuiones(r.resultados); })
-        .catch(e => { if (vigente) setError(e.message); });
+      setGuiones(null);
+      if (buscado.length < 3) return;
+      api.get<{ resultados: Guion[] }>(`/trabajos/guiones?texto=${encodeURIComponent(buscado)}`, ctrl.signal)
+        .then(r => setGuiones(r.resultados))
+        .catch(e => { if (!esAborto(e)) setError(e.message); });
     } else {
       const q = new URLSearchParams();
       const estados = vista === 'tablero' ? ABIERTOS : filtro.estados;
       if (estados) q.set('estado', estados);
       if (buscado) q.set('texto', buscado);
       if (mias) q.set('mias', '1');
-      api.get<{ trabajos: TrabajoResumen[] }>(`/trabajos?${q}`)
-        .then(r => { if (vigente) setTrabajos(r.trabajos); })
-        .catch(e => { if (vigente) setError(e.message); });
+      api.get<{ trabajos: TrabajoResumen[] }>(`/trabajos?${q}`, ctrl.signal)
+        .then(r => setTrabajos(r.trabajos))
+        .catch(e => { if (!esAborto(e)) setError(e.message); });
     }
-    return () => { vigente = false; };
-  }, [params, vista]); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => ctrl.abort();
+  }, [vista, filtro.estados, buscado, mias]);
 
   const elegirVista = (v: string) => {
-    if (v !== 'guiones') localStorage.setItem('mkt_vista_trabajos', v);
+    if (v !== 'guiones') guardarLocal('mkt_vista_trabajos', v);
     cambiar('vista', v);
   };
 
-  const abiertos = (trabajos ?? []).filter(t => ESTADOS_ABIERTOS.includes(t.estado));
+  const hoy = hoyISO();
+  const abiertos = useMemo(() => (trabajos ?? []).filter(t => ESTADOS_ABIERTOS.includes(t.estado)), [trabajos]);
   const urgentes = abiertos.filter(t => t.prioridad === 'urgente').length;
-  const atrasados = abiertos.filter(t => !!t.fecha_compromiso && t.fecha_compromiso.slice(0, 10) < hoyISO()).length;
+  const atrasados = abiertos.filter(t => !!t.fecha_compromiso && t.fecha_compromiso.slice(0, 10) < hoy).length;
+  const porCorregir = abiertos.filter(t => t.estado === 'por_corregir').length;
   const enRevision = abiertos.filter(t => t.estado === 'en_revision').length;
+
+  const visibles = useMemo(() => {
+    if (!trabajos) return null;
+    if (rapido === 'urgentes') return trabajos.filter(t => ESTADOS_ABIERTOS.includes(t.estado) && t.prioridad === 'urgente');
+    if (rapido === 'atrasados') return trabajos.filter(t => ESTADOS_ABIERTOS.includes(t.estado) && !!t.fecha_compromiso && t.fecha_compromiso.slice(0, 10) < hoy);
+    if (rapido === 'corregir') return trabajos.filter(t => t.estado === 'por_corregir');
+    return trabajos;
+  }, [trabajos, rapido, hoy]);
+
+  const alternarRapido = (clave: string) => cambiar('rapido', rapido === clave ? null : clave);
 
   return (
     <div className="pagina">
@@ -91,32 +107,67 @@ export function Trabajos() {
         Las piezas en producción, etapa por etapa, hasta publicarlas o entregarlas.
       </Cabecera>
 
-      <div className="herramientas">
-        <div className="botonera">
-          <div className="pestanas" role="tablist" aria-label="Vista">
-            <button className={vista === 'tablero' ? 'activa' : ''} onClick={() => elegirVista('tablero')}><Icono nombre="tablero" tamano={16} />Tablero</button>
-            <button className={vista === 'lista' ? 'activa' : ''} onClick={() => elegirVista('lista')}><Icono nombre="lista" tamano={16} />Lista</button>
-            <button className={vista === 'guiones' ? 'activa' : ''} onClick={() => elegirVista('guiones')}><Icono nombre="guion" tamano={16} />Guiones</button>
-          </div>
-          {vista === 'lista' && (
-            <div className="pestanas">
-              {FILTROS.map(f => (
-                <button key={f.clave} className={f === filtro ? 'activa' : ''} onClick={() => cambiar('ver', f.clave)}>{f.texto}</button>
-              ))}
+      <div className="barra-filtros">
+        <div className="herramientas">
+          <div className="botonera">
+            <div className="pestanas" role="tablist" aria-label="Vista">
+              <button type="button" role="tab" aria-selected={vista === 'tablero'} className={vista === 'tablero' ? 'activa' : ''} onClick={() => elegirVista('tablero')}>
+                <Icono nombre="tablero" tamano={16} />Tablero
+              </button>
+              <button type="button" role="tab" aria-selected={vista === 'lista'} className={vista === 'lista' ? 'activa' : ''} onClick={() => elegirVista('lista')}>
+                <Icono nombre="lista" tamano={16} />Lista
+              </button>
+              <button type="button" role="tab" aria-selected={vista === 'guiones'} className={vista === 'guiones' ? 'activa' : ''} onClick={() => elegirVista('guiones')}>
+                <Icono nombre="guion" tamano={16} />Guiones
+              </button>
             </div>
-          )}
-          {vista !== 'guiones' && (
-            <label className="check">
-              <input type="checkbox" checked={mias} onChange={e => cambiar('mias', e.target.checked ? '1' : null)} />
-              Solo los míos
-            </label>
-          )}
+            {vista === 'lista' && (
+              <div className="pestanas" role="tablist" aria-label="Estado">
+                {FILTROS.map(f => (
+                  <button key={f.clave} type="button" role="tab" aria-selected={f === filtro} className={f === filtro ? 'activa' : ''} onClick={() => cambiar('ver', f.clave)}>
+                    {f.texto}
+                  </button>
+                ))}
+              </div>
+            )}
+            {vista !== 'guiones' && (
+              <label className="check">
+                <input type="checkbox" checked={mias} onChange={e => cambiar('mias', e.target.checked ? '1' : null)} />
+                Solo los míos
+              </label>
+            )}
+          </div>
+          <div className="entrada-icono">
+            <Icono nombre="buscar" tamano={16} />
+            <input type="search" value={texto} onChange={e => setTexto(e.target.value)}
+              placeholder={vista === 'guiones' ? 'Buscar una frase dentro de los guiones' : 'Buscar por código o título'} />
+          </div>
         </div>
-        <div className="entrada-icono">
-          <Icono nombre="buscar" tamano={16} />
-          <input type="search" value={texto} onChange={e => setTexto(e.target.value)}
-            placeholder={vista === 'guiones' ? 'Buscar una frase dentro de los guiones' : 'Buscar por código o título'} />
-        </div>
+
+        {vista !== 'guiones' && (urgentes > 0 || atrasados > 0 || porCorregir > 0 || rapido) && (
+          <div className="filtros-rapidos" role="group" aria-label="Filtros rápidos">
+            {urgentes > 0 && (
+              <button type="button" className={`filtro-chip tono-rojo ${rapido === 'urgentes' ? 'activa' : ''}`} onClick={() => alternarRapido('urgentes')}>
+                Urgentes <span className="cuenta">{urgentes}</span>
+              </button>
+            )}
+            {atrasados > 0 && (
+              <button type="button" className={`filtro-chip tono-ambar ${rapido === 'atrasados' ? 'activa' : ''}`} onClick={() => alternarRapido('atrasados')}>
+                Atrasados <span className="cuenta">{atrasados}</span>
+              </button>
+            )}
+            {porCorregir > 0 && (
+              <button type="button" className={`filtro-chip tono-rojo ${rapido === 'corregir' ? 'activa' : ''}`} onClick={() => alternarRapido('corregir')}>
+                Por corregir <span className="cuenta">{porCorregir}</span>
+              </button>
+            )}
+            {rapido && (
+              <button type="button" className="boton-texto" style={{ fontSize: '.84rem' }} onClick={() => cambiar('rapido', null)}>
+                Quitar filtro
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {error && <p className="aviso aviso-error">{error}</p>}
@@ -133,7 +184,7 @@ export function Trabajos() {
           {!!guiones?.length && (
             <ul className="resultados">
               {guiones.map(g => (
-                <li key={`${g.codigo}-${g.etapa}`}>
+                <li key={`${g.codigo}-${g.etapa}-${g.numero}`}>
                   <Link to={`/trabajos/${g.codigo}`}>
                     <span className="botonera">
                       <span className="codigo">{g.codigo}</span>
@@ -150,20 +201,26 @@ export function Trabajos() {
         </section>
       )}
 
-      {vista !== 'guiones' && trabajos === null && !error && <div className="tarjeta"><Esqueleto lineas={5} /></div>}
-      {vista !== 'guiones' && !!trabajos?.length && (
+      {vista !== 'guiones' && visibles === null && !error && <div className="tarjeta"><Esqueleto lineas={5} /></div>}
+      {vista !== 'guiones' && !!visibles?.length && (
         <Resumen partes={[
-          contar(trabajos.length, vista === 'tablero' ? 'trabajo abierto' : 'trabajo', vista === 'tablero' ? 'trabajos abiertos' : 'trabajos'),
-          enRevision > 0 && `${enRevision} en revisión`,
-          urgentes > 0 && contar(urgentes, 'urgente', 'urgentes'),
-          atrasados > 0 && contar(atrasados, 'atrasado', 'atrasados'),
+          contar(visibles.length, vista === 'tablero' ? 'trabajo abierto' : 'trabajo', vista === 'tablero' ? 'trabajos abiertos' : 'trabajos'),
+          enRevision > 0 && !rapido && `${enRevision} en revisión`,
+          urgentes > 0 && !rapido && contar(urgentes, 'urgente', 'urgentes'),
+          atrasados > 0 && !rapido && contar(atrasados, 'atrasado', 'atrasados'),
         ]} />
       )}
 
-      {trabajos && vista === 'tablero' && (
+      {visibles && vista === 'tablero' && (visibles.length === 0 && !buscado && !rapido && !mias ? (
+        <div className="tarjeta">
+          <Vacio personaje="gabo" titulo="Todavía no hay trabajos abiertos" icono={<Icono nombre="trabajos" tamano={40} />}>
+            Cuando abra una pieza en producción aparecerá aquí organizada por estado.
+          </Vacio>
+        </div>
+      ) : (
         <div className="tablero entrar">
           {COLUMNAS.map(col => {
-            const fichas = trabajos.filter(t => col.estados.includes(t.estado));
+            const fichas = visibles.filter(t => col.estados.includes(t.estado));
             return (
               <section key={col.titulo} className={`columna tono-${col.tono}`} aria-label={col.titulo}>
                 <div className="columna-titulo"><span>{col.titulo}</span><span>{fichas.length}</span></div>
@@ -173,11 +230,11 @@ export function Trabajos() {
             );
           })}
         </div>
-      )}
+      ))}
 
-      {trabajos && vista === 'lista' && (trabajos.length === 0 ? (
+      {visibles && vista === 'lista' && (visibles.length === 0 ? (
         <div className="tarjeta">
-          <Vacio personaje="rex" titulo="No hay trabajos con este filtro" icono={<Icono nombre="trabajos" tamano={40} />}>
+          <Vacio personaje={buscado ? 'ramiro' : 'rex'} titulo="No hay trabajos con este filtro" icono={<Icono nombre="trabajos" tamano={40} />}>
             Pruebe con otra pestaña o borre la búsqueda.
           </Vacio>
         </div>
@@ -188,7 +245,7 @@ export function Trabajos() {
               <tr><th>Código</th><th>Trabajo</th><th>Etapa</th><th>Equipo</th><th>Compromiso</th><th>Estado</th></tr>
             </thead>
             <tbody>
-              {trabajos.map(t => (
+              {visibles.map(t => (
                 <tr key={t.id} className="fila-clic" onClick={() => navegar(`/trabajos/${t.codigo}`)}>
                   <td><Link className="codigo" to={`/trabajos/${t.codigo}`} onClick={e => e.stopPropagation()}>{t.codigo}</Link></td>
                   <td>
@@ -199,10 +256,7 @@ export function Trabajos() {
                     {t.etapa_actual && t.etapa_orden && t.etapas_total ? (
                       <div className="celda-etapa">
                         <span className="sin-corte">{t.etapa_actual}</span>
-                        <span className="avance" title={`Etapa ${t.etapa_orden} de ${t.etapas_total}`}>
-                          <span className="avance-barra"><span style={{ width: `${TERMINADOS.includes(t.estado) ? 100 : Math.round(((t.etapa_orden - 1) / t.etapas_total) * 100)}%` }} /></span>
-                          <span>{t.etapa_orden}/{t.etapas_total}</span>
-                        </span>
+                        <MiniPasos actual={t.etapa_orden} total={t.etapas_total} terminado={TERMINADOS.includes(t.estado)} />
                       </div>
                     ) : <span className="tenue">—</span>}
                   </td>
@@ -219,17 +273,32 @@ export function Trabajos() {
   );
 }
 
+/** Indicador segmentado por etapas (evita que etapa 1 de 4 luzca como 0% vacío). */
+function MiniPasos({ actual, total, terminado, etiqueta }: { actual: number; total: number; terminado?: boolean; etiqueta?: string }) {
+  return (
+    <div className="avance" title={`Etapa ${actual} de ${total}`}>
+      <span className="mini-pasos" aria-hidden="true">
+        {Array.from({ length: total }, (_, i) => {
+          const n = i + 1;
+          const cls = terminado || n < actual ? 'hecho' : n === actual ? 'actual' : '';
+          return <i key={n} className={cls} />;
+        })}
+      </span>
+      <span className="sin-corte">{etiqueta ? `${etiqueta} · ` : ''}{actual}/{total}</span>
+    </div>
+  );
+}
+
 function Resaltado({ texto, buscado }: { texto: string; buscado: string }) {
   const i = texto.toLowerCase().indexOf(buscado.toLowerCase());
   if (i < 0) return <>{texto}</>;
   return <>{texto.slice(0, i)}<mark>{texto.slice(i, i + buscado.length)}</mark>{texto.slice(i + buscado.length)}</>;
 }
 
-/** Tarjeta de un trabajo en el tablero, con su avance por etapas. */
+/** Tarjeta de un trabajo en el tablero, con su avance segmentado por etapas. */
 export function FichaTrabajo({ t }: { t: TrabajoResumen }) {
   const fecha = t.fecha_compromiso?.slice(0, 10) ?? null;
   const vencida = !!fecha && fecha < hoyISO();
-  const avance = t.etapa_orden && t.etapas_total ? Math.round(((t.etapa_orden - 1) / t.etapas_total) * 100) : 0;
   return (
     <Link to={`/trabajos/${t.codigo}`} className={`ficha ${t.prioridad === 'urgente' ? 'ficha-urgente' : t.prioridad === 'alta' ? 'ficha-alta' : ''}`}>
       <div className="ficha-cabecera">
@@ -241,11 +310,8 @@ export function FichaTrabajo({ t }: { t: TrabajoResumen }) {
       </div>
       <div className="ficha-titulo">{t.titulo}</div>
       <div className="tenue" style={{ fontSize: '.84rem' }}>{t.tipo_pieza ?? t.plantilla}{t.ticket_codigo ? ` · ${t.ticket_codigo}` : ''}</div>
-      {t.etapa_actual && (
-        <div className="avance" title={`Etapa ${t.etapa_orden} de ${t.etapas_total}`}>
-          <span className="avance-barra"><span style={{ width: `${avance}%` }} /></span>
-          <span>{t.etapa_actual} · {t.etapa_orden}/{t.etapas_total}</span>
-        </div>
+      {t.etapa_actual && t.etapa_orden && t.etapas_total > 0 && (
+        <MiniPasos actual={t.etapa_orden} total={t.etapas_total} etiqueta={t.etapa_actual} />
       )}
       <div className="ficha-pie">
         <span title={[t.responsable, ...t.equipo].join(', ')}><Equipo nombres={[t.responsable, ...t.equipo]} /><span className={`corte ${t.equipo.length ? 'corte-equipo' : ''}`}>{nombresEquipo(t.responsable, t.equipo)}</span></span>

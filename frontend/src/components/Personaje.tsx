@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { guardarLocal, leerLocal } from '../services/formato';
 
 /**
  * Personajes de Limablue. Son un apoyo visual, no parte del contenido:
@@ -11,15 +12,16 @@ export const PERSONAJES = {
   lola: 'Lola',       // escribe: guiones
   ramiro: 'Ramiro',   // lupa: búsquedas sin resultado
   rex: 'Rex',         // binoculares: filtros sin resultado
-  ada: 'Ada',         // calculadora: reportes (aún sin uso)
-  bruno: 'Bruno',     // reloj: plazos (aún sin uso)
-  gabo: 'Gabo',       // tableta: diseño (aún sin uso)
-  tono: 'Toño',       // lista de control: revisiones (aún sin uso)
+  ada: 'Ada',         // calculadora: auditoría / reportes
+  bruno: 'Bruno',     // reloj: actividades / plazos
+  gabo: 'Gabo',       // tableta: diseño / producción
+  tono: 'Toño',       // lista de control: flujos y revisiones
 } as const;
 export type NombrePersonaje = keyof typeof PERSONAJES;
 
 const CLAVE = 'mkt_personajes';
-const ocultos = () => localStorage.getItem(CLAVE) === 'no';
+const EVENTO = 'mkt:personajes';
+const ocultos = () => leerLocal(CLAVE) === 'no';
 
 function aplicar() {
   if (ocultos()) document.documentElement.dataset.personajes = 'no';
@@ -29,11 +31,17 @@ aplicar();
 
 export function usePersonajes() {
   const [visibles, setVisibles] = useState(() => !ocultos());
+  useEffect(() => {
+    const sync = () => setVisibles(!ocultos());
+    window.addEventListener(EVENTO, sync);
+    return () => window.removeEventListener(EVENTO, sync);
+  }, []);
   const alternar = () => {
-    if (visibles) localStorage.setItem(CLAVE, 'no');
-    else localStorage.removeItem(CLAVE);
+    if (visibles) guardarLocal(CLAVE, 'no');
+    else guardarLocal(CLAVE, null);
     aplicar();
     setVisibles(!visibles);
+    window.dispatchEvent(new Event(EVENTO));
   };
   return { visibles, alternar };
 }

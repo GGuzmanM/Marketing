@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useState, type FormEvent } from 'react';
-import { api } from '../services/api';
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { api, esAborto, mensajeDe } from '../services/api';
 import { verFechaHora } from '../services/formato';
 import { Avatar, Campo, Esqueleto, Vacio } from '../components/Campo';
 import { Cabecera, Resumen, contar } from '../components/Cabecera';
@@ -15,7 +15,7 @@ interface Evento {
   ocurrido_en: string; usuario: string | null; nombre: string | null;
 }
 
-const OPERACIONES = {
+const OPERACIONES: Record<string, { texto: string; tono: string }> = {
   I: { texto: 'Alta', tono: 'verde' },
   U: { texto: 'Cambio', tono: 'ambar' },
   D: { texto: 'Eliminación', tono: 'rojo' },
@@ -44,24 +44,54 @@ export function Auditoria() {
   const [registros, setRegistros] = useState<(Cambio | Evento)[] | null>(null);
   const [abierto, setAbierto] = useState<number | null>(null);
   const [error, setError] = useState('');
+  const controlRef = useRef<AbortController | null>(null);
 
-  useEffect(() => { api.get<typeof opciones>('/auditoria/opciones').then(setOpciones).catch(e => setError(e.message)); }, []);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    api.get<typeof opciones>('/auditoria/opciones', ctrl.signal)
+      .then(setOpciones)
+      .catch(e => { if (!esAborto(e)) setError(mensajeDe(e)); });
+    return () => ctrl.abort();
+  }, []);
 
-  const buscar = async (e?: FormEvent, filtros = f) => {
-    e?.preventDefault();
+  const buscar = useCallback(async (vistaActual: 'cambios' | 'eventos', filtros: typeof VACIOS) => {
+    controlRef.current?.abort();
+    const ctrl = new AbortController();
+    controlRef.current = ctrl;
+
     setError('');
     setRegistros(null);
     setAbierto(null);
-    const q = new URLSearchParams(Object.entries(filtros).filter(([, v]) => v));
+    const permitidos = vistaActual === 'cambios'
+      ? { tabla: filtros.tabla, registroId: filtros.registroId, usuarioId: filtros.usuarioId, desde: filtros.desde, hasta: filtros.hasta }
+      : { tipo: filtros.tipo, usuarioId: filtros.usuarioId, desde: filtros.desde, hasta: filtros.hasta };
+    const q = new URLSearchParams(Object.entries(permitidos).filter(([, v]) => v));
     try {
-      setRegistros((await api.get<{ registros: (Cambio | Evento)[] }>(`/auditoria/${vista}?${q}`)).registros);
+      const r = await api.get<{ registros: (Cambio | Evento)[] }>(`/auditoria/${vistaActual}?${q}`, ctrl.signal);
+      if (!ctrl.signal.aborted) setRegistros(r.registros);
     } catch (err) {
-      setError((err as Error).message);
+      if (!esAborto(err)) setError(mensajeDe(err));
     }
+  }, []);
+
+  useEffect(() => {
+    void buscar(vista, f);
+    return () => { controlRef.current?.abort(); };
+  }, [vista]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const cambiarVista = (v: 'cambios' | 'eventos') => {
+    if (v === vista) return;
+    // Limpia filtros exclusivos de la otra pestaña para evitar búsquedas cruzadas
+    setF(prev => v === 'cambios' ? { ...prev, tipo: '' } : { ...prev, tabla: '', registroId: '' });
+    setRegistros(null);
+    setAbierto(null);
+    setVista(v);
   };
-  useEffect(() => { buscar(); }, [vista]); // eslint-disable-line react-hooks/exhaustive-deps
-  /** Al cambiar de pestaña se vacía la lista: las filas de una no sirven para dibujar la otra. */
-  const cambiarVista = (v: 'cambios' | 'eventos') => { if (v !== vista) { setRegistros(null); setAbierto(null); setVista(v); } };
+
+  const enviar = (e: FormEvent) => {
+    e.preventDefault();
+    void buscar(vista, f);
+  };
 
   const diferencias = (c: Cambio) => {
     const campos = c.campos_cambiados ?? Object.keys(c.datos_despues ?? c.datos_antes ?? {});
@@ -69,8 +99,10 @@ export function Auditoria() {
       .map(k => ({ campo: k, antes: c.datos_antes?.[k], despues: c.datos_despues?.[k] }));
   };
   const ver = (v: unknown) => (v === null || v === undefined ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v));
-  const conFiltros = Object.values(f).some(Boolean);
-  const limpiar = () => { setF(VACIOS); void buscar(undefined, VACIOS); };
+  const conFiltros = vista === 'cambios'
+    ? !!(f.tabla || f.registroId || f.usuarioId || f.desde || f.hasta)
+    : !!(f.tipo || f.usuarioId || f.desde || f.hasta);
+  const limpiar = () => { setF(VACIOS); void buscar(vista, VACIOS); };
   const quien = (nombre: string | null, usuario: string | null, otro?: string | null) => {
     const n = nombre ?? usuario ?? otro;
     return n ? <span className="celda-persona"><Avatar nombre={n} chico />{n}</span> : <span className="tenue sin-corte">Sistema o formulario</span>;
@@ -79,12 +111,16 @@ export function Auditoria() {
   return (
     <div className="pagina">
       <Cabecera icono="auditoria" titulo="Auditoría">Quién cambió qué y cuándo. Solo lectura: aquí nada se edita ni se borra.</Cabecera>
-      <div className="pestanas" style={{ alignSelf: 'flex-start' }}>
-        <button className={vista === 'cambios' ? 'activa' : ''} onClick={() => cambiarVista('cambios')}><Icono nombre="editar" tamano={16} />Cambios en los datos</button>
-        <button className={vista === 'eventos' ? 'activa' : ''} onClick={() => cambiarVista('eventos')}><Icono nombre="candado" tamano={16} />Eventos de seguridad</button>
+      <div className="pestanas" role="tablist" aria-label="Tipo de auditoría" style={{ alignSelf: 'flex-start' }}>
+        <button type="button" role="tab" aria-selected={vista === 'cambios'} className={vista === 'cambios' ? 'activa' : ''} onClick={() => cambiarVista('cambios')}>
+          <Icono nombre="editar" tamano={16} />Cambios en los datos
+        </button>
+        <button type="button" role="tab" aria-selected={vista === 'eventos'} className={vista === 'eventos' ? 'activa' : ''} onClick={() => cambiarVista('eventos')}>
+          <Icono nombre="candado" tamano={16} />Eventos de seguridad
+        </button>
       </div>
 
-      <form className="tarjeta filtros" onSubmit={buscar}>
+      <form className="tarjeta filtros" onSubmit={enviar}>
         <div className="fila">
           {vista === 'cambios' ? (
             <>
@@ -111,7 +147,7 @@ export function Auditoria() {
             </select>
           </Campo>
           <Campo etiqueta="Desde"><input type="date" value={f.desde} onChange={e => setF({ ...f, desde: e.target.value })} /></Campo>
-          <Campo etiqueta="Hasta"><input type="date" value={f.hasta} onChange={e => setF({ ...f, hasta: e.target.value })} /></Campo>
+          <Campo etiqueta="Hasta"><input type="date" min={f.desde || undefined} value={f.hasta} onChange={e => setF({ ...f, hasta: e.target.value })} /></Campo>
         </div>
         <div className="acciones">
           {conFiltros && <button type="button" className="boton boton-secundario" onClick={limpiar}>Quitar filtros</button>}
@@ -121,7 +157,11 @@ export function Auditoria() {
 
       {error && <p className="aviso aviso-error">{error}</p>}
       {registros === null && !error && <div className="tarjeta"><Esqueleto lineas={5} /></div>}
-      {registros?.length === 0 && <div className="tarjeta"><Vacio personaje="rex" titulo="Sin registros con estos filtros" icono={<Icono nombre="auditoria" tamano={40} />} /></div>}
+      {registros?.length === 0 && (
+        <div className="tarjeta">
+          <Vacio personaje={conFiltros ? 'rex' : 'ada'} titulo="Sin registros con estos filtros" icono={<Icono nombre="auditoria" tamano={40} />} />
+        </div>
+      )}
       {!!registros?.length && (
         <>
           <Resumen partes={[
@@ -136,34 +176,40 @@ export function Auditoria() {
                 <>
                   <thead><tr><th>Fecha</th><th>Usuario</th><th>Operación</th><th>Dónde</th><th>Campos</th><th></th></tr></thead>
                   <tbody>
-                    {(registros as Cambio[]).map(c => (
-                      <Fragment key={c.id}>
-                        <tr className={`fila-clic ${abierto === c.id ? 'fila-abierta' : ''}`} onClick={() => setAbierto(abierto === c.id ? null : c.id)}>
-                          <td className="tenue sin-corte">{verFechaHora(c.ocurrido_en)}</td>
-                          <td>{quien(c.nombre, c.usuario)}</td>
-                          <td><span className={`chip chip-${OPERACIONES[c.operacion].tono}`}>{OPERACIONES[c.operacion].texto}</span></td>
-                          <td className="sin-corte"><span className="codigo">{c.tabla}</span>{c.registro_id && <span className="tenue"> · n.º {c.registro_id}</span>}</td>
-                          <td><CamposCambiados campos={diferencias(c).map(d => d.campo)} /></td>
-                          <td className="celda-flecha"><Icono nombre="abajo" tamano={16} /></td>
-                        </tr>
-                        {abierto === c.id && (
-                          <tr className="fila-detalle"><td colSpan={6}>
-                            <div className="cambio-detalle entrar">
-                              <div className="cambio-fila cambio-titulos"><span>Campo</span><span>Antes</span><span>Después</span></div>
-                              {diferencias(c).map(d => (
-                                <div className="cambio-fila" key={d.campo}>
-                                  <span className="codigo">{d.campo}</span>
-                                  <pre className={`json ${c.operacion === 'I' ? '' : 'cambio-antes'}`}>{ver(d.antes)}</pre>
-                                  <pre className={`json ${c.operacion === 'D' ? '' : 'cambio-despues'}`}>{ver(d.despues)}</pre>
-                                </div>
-                              ))}
-                              {diferencias(c).length === 0 && <p className="tenue" style={{ margin: 0 }}>Sin campos visibles en este cambio.</p>}
-                              {c.ip && <p className="tenue" style={{ margin: '.5rem 0 0', fontSize: '.82rem' }}>Desde la IP <span className="codigo">{c.ip}</span></p>}
-                            </div>
-                          </td></tr>
-                        )}
-                      </Fragment>
-                    ))}
+                    {(registros as Cambio[]).map(c => {
+                      const op = OPERACIONES[c.operacion] ?? { texto: c.operacion ?? '?', tono: 'gris' };
+                      const expandida = abierto === c.id;
+                      const alternar = () => setAbierto(expandida ? null : c.id);
+                      return (
+                        <Fragment key={c.id}>
+                          <tr className={`fila-clic ${expandida ? 'fila-abierta' : ''}`} tabIndex={0} role="button" aria-expanded={expandida}
+                            onClick={alternar} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); alternar(); } }}>
+                            <td className="tenue sin-corte">{verFechaHora(c.ocurrido_en)}</td>
+                            <td>{quien(c.nombre, c.usuario)}</td>
+                            <td><span className={`chip chip-${op.tono}`}>{op.texto}</span></td>
+                            <td className="sin-corte"><span className="codigo">{c.tabla}</span>{c.registro_id && <span className="tenue"> · n.º {c.registro_id}</span>}</td>
+                            <td><CamposCambiados campos={diferencias(c).map(d => d.campo)} /></td>
+                            <td className="celda-flecha"><Icono nombre="abajo" tamano={16} /></td>
+                          </tr>
+                          {expandida && (
+                            <tr className="fila-detalle"><td colSpan={6}>
+                              <div className="cambio-detalle entrar">
+                                <div className="cambio-fila cambio-titulos"><span>Campo</span><span>Antes</span><span>Después</span></div>
+                                {diferencias(c).map(d => (
+                                  <div className="cambio-fila" key={d.campo}>
+                                    <span className="codigo">{d.campo}</span>
+                                    <pre className={`json ${c.operacion === 'I' ? '' : 'cambio-antes'}`}>{ver(d.antes)}</pre>
+                                    <pre className={`json ${c.operacion === 'D' ? '' : 'cambio-despues'}`}>{ver(d.despues)}</pre>
+                                  </div>
+                                ))}
+                                {diferencias(c).length === 0 && <p className="tenue" style={{ margin: 0 }}>Sin campos visibles en este cambio.</p>}
+                                {c.ip && <p className="tenue" style={{ margin: '.5rem 0 0', fontSize: '.82rem' }}>Desde la IP <span className="codigo">{c.ip}</span></p>}
+                              </div>
+                            </td></tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
                   </tbody>
                 </>
               ) : (

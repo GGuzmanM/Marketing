@@ -9,8 +9,12 @@ const CLAVE = 'mkt_tema';
 const medio = window.matchMedia('(prefers-color-scheme: dark)');
 
 const guardado = (): Tema | null => {
-  const v = localStorage.getItem(CLAVE);
-  return v === 'claro' || v === 'oscuro' ? v : null;
+  try {
+    const v = localStorage.getItem(CLAVE);
+    return v === 'claro' || v === 'oscuro' ? v : null;
+  } catch {
+    return null;
+  }
 };
 const efectivo = (): Tema => guardado() ?? (medio.matches ? 'oscuro' : 'claro');
 
@@ -18,19 +22,21 @@ function aplicar() {
   const elegido = guardado();
   if (elegido) document.documentElement.dataset.tema = elegido;
   else delete document.documentElement.dataset.tema;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', efectivo() === 'oscuro' ? '#12161b' : '#1F4E79');
 }
 aplicar();
 
 export function useTema() {
   const [tema, setTema] = useState<Tema>(efectivo);
   useEffect(() => {
-    const alCambiar = () => setTema(efectivo());
+    const alCambiar = () => { aplicar(); setTema(efectivo()); };
     medio.addEventListener('change', alCambiar);
     return () => medio.removeEventListener('change', alCambiar);
   }, []);
   const alternar = () => {
     const nuevo: Tema = tema === 'oscuro' ? 'claro' : 'oscuro';
-    localStorage.setItem(CLAVE, nuevo);
+    try { localStorage.setItem(CLAVE, nuevo); } catch { /* navegación privada */ }
     aplicar();
     setTema(nuevo);
   };

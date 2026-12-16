@@ -33,7 +33,9 @@ export function Almacenamiento() {
   useEffect(() => { void probar(false); }, [probar]);
 
   const servidor = estado ? servidorDe(estado.rutaServidor) : null;
-  const usado = estado?.libreBytes != null && estado.totalBytes ? Math.round(100 - (estado.libreBytes / estado.totalBytes) * 100) : null;
+  const usado = estado?.libreBytes != null && estado.totalBytes
+    ? Math.min(100, Math.max(0, Math.round(100 - (estado.libreBytes / estado.totalBytes) * 100)))
+    : null;
 
   return (
     <div className="pagina entrar">

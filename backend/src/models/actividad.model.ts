@@ -176,17 +176,18 @@ export async function actualizar(c: Consulta, id: number, d: DatosActividad) {
   );
 }
 
-/** Deja como participantes exactamente a estas personas (sin contar al responsable). */
+/** Deja como participantes exactamente a estas personas (sin contar al responsable) en bloque, sin N+1. */
 export async function fijarParticipantes(c: Consulta, actividadId: number, personas: number[]) {
   await c.query(
     `delete from ops.actividad_participante where actividad_id = $1 and persona_id is not null and not (persona_id = any($2::bigint[]))`,
     [actividadId, personas],
   );
-  for (const persona of personas) {
+  if (personas.length) {
     await c.query(
       `insert into ops.actividad_participante (actividad_id, persona_id)
-       select $1, $2 where not exists (select 1 from ops.actividad_participante where actividad_id = $1 and persona_id = $2)`,
-      [actividadId, persona],
+       select $1, p from unnest($2::bigint[]) as p
+        where not exists (select 1 from ops.actividad_participante ap where ap.actividad_id = $1 and ap.persona_id = p)`,
+      [actividadId, personas],
     );
   }
 }

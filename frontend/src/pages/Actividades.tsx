@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api, mensajeDe, type ActividadVista, type Catalogos, type OpcionesActividad, type SemanaActividades, type TrabajoResumen } from '../services/api';
+import { api, esAborto, mensajeDe, type ActividadVista, type Catalogos, type OpcionesActividad, type SemanaActividades, type TrabajoResumen } from '../services/api';
 import { hoyISO, verFecha } from '../services/formato';
 import { useSesion } from '../services/sesion';
-import { Avatar, Campo, Equipo, Esqueleto } from '../components/Campo';
+import { Avatar, Campo, Equipo, Esqueleto, Vacio } from '../components/Campo';
 import { Icono } from '../components/Icono';
 import { Cabecera } from '../components/Cabecera';
 import { useAvisos } from '../components/Avisos';
@@ -42,18 +42,29 @@ export function Actividades() {
   const [catalogos, setCatalogos] = useState<Catalogos | null>(null);
   const [error, setError] = useState('');
   const [abierta, setAbierta] = useState<{ actividad: ActividadVista | null; fecha: string } | null>(null);
+  const ctrlRef = useRef<AbortController | null>(null);
 
   const cargar = useCallback(() => {
+    ctrlRef.current?.abort();
+    const ctrl = new AbortController();
+    ctrlRef.current = ctrl;
     const q = new URLSearchParams({ desde: semana, hasta: sumarDias(semana, 6) });
     if (persona) q.set('persona', persona === 'yo' ? String(usuario?.persona_id ?? '') : persona);
     if (tipo) q.set('tipo', tipo);
-    api.get<SemanaActividades>(`/actividades?${q}`).then(d => { setDatos(d); setError(''); }).catch(e => setError(mensajeDe(e)));
+    api.get<SemanaActividades>(`/actividades?${q}`, ctrl.signal)
+      .then(d => { if (!ctrl.signal.aborted) { setDatos(d); setError(''); } })
+      .catch(e => { if (!esAborto(e)) setError(mensajeDe(e)); });
   }, [semana, persona, tipo, usuario?.persona_id]);
-  useEffect(cargar, [cargar]);
+  useEffect(() => {
+    cargar();
+    return () => { ctrlRef.current?.abort(); };
+  }, [cargar]);
   const cargarOpciones = useCallback(() => { api.get<OpcionesActividad>('/actividades/opciones').then(setOpciones).catch(() => setOpciones(null)); }, []);
   useEffect(() => {
+    const ctrl = new AbortController();
     cargarOpciones();
-    api.get<Catalogos>('/catalogos').then(setCatalogos).catch(() => setCatalogos(null));
+    api.getCacheado<Catalogos>('/catalogos', 120_000, ctrl.signal).then(setCatalogos).catch(() => {});
+    return () => ctrl.abort();
   }, [cargarOpciones]);
 
   const cambiar = (clave: string, valor: string) => {
@@ -130,9 +141,10 @@ export function Actividades() {
           <section className="tarjeta">
             <h2>Horas de la semana</h2>
             {datos.horas.length === 0 ? (
-              <p className="tenue" style={{ margin: 0 }}>
+              <Vacio personaje="bruno" titulo={datos.actividades.length ? 'Actividades canceladas' : 'Semana sin actividades'}
+                icono={<Icono nombre="calendario" tamano={36} />}>
                 {datos.actividades.length ? 'Las actividades de esta semana están canceladas.' : 'Todavía no hay actividades registradas en esta semana.'}
-              </p>
+              </Vacio>
             ) : (
               <div className="tabla-envoltura" style={{ boxShadow: 'none' }}>
                 <table className="tabla">
@@ -233,6 +245,15 @@ function Formulario({ actividad: a, fecha, opciones, catalogos, porOtro, alCerra
 
   const guardar = async (nuevoEstado: string, motivo?: string) => {
     setError('');
+    if (nuevoEstado !== 'cancelada') {
+      if (!d.tipoActividadId) return setError('Elija el tipo de actividad.');
+      if (d.titulo.trim().length < 3) return setError('Describa de qué trató la actividad.');
+      if (d.horaFin && !d.horaInicio) return setError('Indique la hora de inicio.');
+      if (conHoras && calculada === null) return setError('La hora final debe ser posterior a la hora de inicio.');
+      if (nuevoEstado === 'realizada' && !calculada && !Number(d.duracionMin)) return setError('Indique las horas o cuánto duró la actividad.');
+      if (tipo?.requiere_lugar && !d.lugar) return setError(`Indique dónde es (${tipo.nombre.toLowerCase()} requiere sede o lugar).`);
+      if (d.lugar === 'otro' && !d.lugarTexto.trim()) return setError('Escriba el nombre del lugar.');
+    }
     setEnviando(true);
     try {
       if (a) await api.put(`/actividades/${a.id}`, cuerpo(nuevoEstado, motivo));
@@ -282,7 +303,8 @@ function Formulario({ actividad: a, fecha, opciones, catalogos, porOtro, alCerra
           <Campo etiqueta="Hasta"><input type="time" value={d.horaFin} onChange={cambiar('horaFin')} /></Campo>
           <Campo etiqueta="Duración (minutos)" obligatorio={estado === 'realizada' && !conHoras}
             ayuda={conHoras ? (calculada ? `Se calcula sola: ${verDuracion(calculada)}` : 'La hora final debe ser posterior a la inicial') : 'Si no recuerda las horas, ponga solo cuánto duró.'}>
-            <input inputMode="numeric" value={conHoras ? String(calculada ?? '') : d.duracionMin} onChange={cambiar('duracionMin')} disabled={conHoras} maxLength={4} />
+            <input inputMode="numeric" value={conHoras ? String(calculada ?? '') : d.duracionMin}
+              onChange={e => setD({ ...d, duracionMin: e.target.value.replace(/\D/g, '') })} disabled={conHoras} maxLength={4} />
           </Campo>
         </div>
         <div className="fila">
@@ -297,10 +319,12 @@ function Formulario({ actividad: a, fecha, opciones, catalogos, porOtro, alCerra
             </select>
           </Campo>
           {d.lugar === 'otro' && (
-            <Campo etiqueta="Lugar" obligatorio>
-              <input value={d.lugarTexto} onChange={cambiar('lugarTexto')} maxLength={150} placeholder="Ej. Parque Kennedy, Miraflores" />
+            <div className="campo">
+              <Campo etiqueta="Lugar" obligatorio>
+                <input value={d.lugarTexto} onChange={cambiar('lugarTexto')} maxLength={150} placeholder="Ej. Parque Kennedy, Miraflores" />
+              </Campo>
               <label className="casilla"><input type="checkbox" checked={guardarLugar} onChange={e => setGuardarLugar(e.target.checked)} />Guardarlo para elegirlo la próxima vez</label>
-            </Campo>
+            </div>
           )}
           {porOtro && (
             <Campo etiqueta="Quién la lleva">

@@ -18,17 +18,19 @@ const mayuscula = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
  * registrar la decisión que otra persona comunicó por WhatsApp o de palabra, y queda anotado quién la registró.
  */
 export function PanelRevision({ t, opciones, alCambiar }: { t: TrabajoDetalle; opciones: OpcionesTrabajo | null; alCambiar: () => void }) {
-  const r = t.revision!;
+  const r = t.revision;
   const avisar = useAvisos();
-  const etapa = t.etapas.find(e => e.id === r.etapaId)!;
-  const version = etapa.versiones.find(v => v.id === r.versionId)!;
-  const [modo, setModo] = useState<'propia' | 'tercero'>(r.puedeDecidir ? 'propia' : 'tercero');
+  const etapa = r ? t.etapas.find(e => e.id === r.etapaId) ?? null : null;
+  const version = r && etapa ? etapa.versiones.find(v => v.id === r.versionId) ?? null : null;
+  const [modo, setModo] = useState<'propia' | 'tercero'>(r?.puedeDecidir ? 'propia' : 'tercero');
   const [decision, setDecision] = useState('');
-  const [d, setD] = useState({ motivoId: '', comentario: '', etapaRetornoId: String(etapa.id), canal: '', enNombreDePersonaId: '' });
+  const [d, setD] = useState({ motivoId: '', comentario: '', etapaRetornoId: String(etapa?.id ?? ''), canal: '', enNombreDePersonaId: '' });
   const [error, setError] = useState('');
   const [enviando, setEnviando] = useState(false);
   // Captura o audio que respalda la decisión que comunicó otra persona
   const [evidencia, setEvidencia] = useState<ArchivoVista | null>(null);
+
+  if (!r || !etapa || !version) return null;
 
   const quien = r.nivel.tipo_aprobador === 'solicitante'
     ? `el solicitante${r.solicitante ? ` (${r.solicitante})` : ''}${r.nivel.rol_alterno_nombre ? ` o ${r.nivel.rol_alterno_nombre}` : ''}`
@@ -54,6 +56,15 @@ export function PanelRevision({ t, opciones, alCambiar }: { t: TrabajoDetalle; o
     e.preventDefault();
     setError('');
     if (!decision) return setError('Elija una decisión.');
+    if (modo === 'tercero') {
+      if ((r.nivel.tipo_aprobador === 'rol' || !r.solicitante) && !d.enNombreDePersonaId) {
+        return setError('Indique quién tomó la decisión.');
+      }
+      if (!d.canal) return setError('Indique por qué medio lo comunicó.');
+    }
+    if (devuelve && !d.motivoId && d.comentario.trim().length < 3) {
+      return setError('Indique el motivo o escriba qué hay que corregir (al menos 3 caracteres).');
+    }
     setEnviando(true);
     try {
       const res = await api.post<{ estado: string; siguienteNivel?: string; etapaRetorno?: string }>(
@@ -108,7 +119,8 @@ export function PanelRevision({ t, opciones, alCambiar }: { t: TrabajoDetalle; o
         <div className="fila decisiones" role="radiogroup" aria-label="Decisión">
           {OPCIONES.map(o => (
             <label key={o.valor} className={`opcion opcion-alta opcion-${o.valor}`}>
-              <input type="radio" name="decision" checked={decision === o.valor} onChange={() => setDecision(o.valor)} />
+              <input type="radio" name="decision" checked={decision === o.valor}
+                onChange={() => { setDecision(o.valor); setD(prev => ({ ...prev, motivoId: '' })); setError(''); }} />
               <span><strong>{o.texto}</strong><span className="tenue" style={{ display: 'block', fontSize: '.8rem', fontWeight: 400 }}>{o.ayuda}</span></span>
             </label>
           ))}

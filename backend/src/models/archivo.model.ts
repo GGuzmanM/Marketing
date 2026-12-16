@@ -13,6 +13,14 @@ export async function almacenActivo(c: Consulta) {
   return rows[0] ?? null;
 }
 
+export async function almacenPorId(c: Consulta, id: number) {
+  const { rows } = await c.query<Almacen>(
+    `select id, codigo, ruta_base from dam.almacen where id = $1`,
+    [id],
+  );
+  return rows[0] ?? null;
+}
+
 export type EstadoArchivo = 'subiendo' | 'procesando' | 'disponible' | 'error' | 'eliminado';
 
 export interface Archivo {
@@ -113,18 +121,49 @@ export async function carpetaExistente(c: Consulta, almacenId: number, prefijo: 
   return rows[0]?.ruta_relativa ?? null;
 }
 
-/** Otro archivo disponible con el mismo contenido (RF-40). */
-export async function duplicado(c: Consulta, hash: string, exceptoId: number) {
+/** Otro archivo disponible con el mismo contenido, respetando confidencialidad (RF-40). */
+export async function duplicado(
+  c: Consulta,
+  hash: string,
+  exceptoId: number,
+  acceso: { verConfidenciales: boolean; personaId: number },
+) {
   const { rows } = await c.query<{ nombre_original: string; trabajo: string | null; ticket: string | null }>(
     `select a.nombre_original,
             (select t.codigo from flujo.etapa_version_archivo va
                join flujo.etapa_version v on v.id = va.etapa_version_id
                join flujo.trabajo_etapa e on e.id = v.trabajo_etapa_id
-               join flujo.trabajo t on t.id = e.trabajo_id where va.archivo_id = a.id limit 1) as trabajo,
-            (select k.codigo from tic.ticket_archivo ta join tic.ticket k on k.id = ta.ticket_id where ta.archivo_id = a.id limit 1) as ticket
+               join flujo.trabajo t on t.id = e.trabajo_id
+              where va.archivo_id = a.id
+                and (not t.confidencial or $3::boolean
+                     or t.responsable_persona_id = $4
+                     or exists (select 1 from flujo.trabajo_etapa pe_ where pe_.trabajo_id = t.id and pe_.responsable_persona_id = $4)
+                     or exists (select 1 from flujo.trabajo_participante pp_ where pp_.trabajo_id = t.id and pp_.persona_id = $4))
+              limit 1) as trabajo,
+            (select k.codigo from tic.ticket_archivo ta
+               join tic.ticket k on k.id = ta.ticket_id
+              where ta.archivo_id = a.id
+                and (not k.confidencial or $3::boolean or k.asignado_persona_id = $4)
+              limit 1) as ticket
        from dam.archivo a
-      where a.hash_sha256 = $1 and a.id <> $2 and a.estado = 'disponible' order by a.id limit 1`,
-    [hash, exceptoId],
+      where a.hash_sha256 = $1 and a.id <> $2 and a.estado = 'disponible'
+        and (
+          exists (select 1 from flujo.etapa_version_archivo va
+                    join flujo.etapa_version v on v.id = va.etapa_version_id
+                    join flujo.trabajo_etapa e on e.id = v.trabajo_etapa_id
+                    join flujo.trabajo t on t.id = e.trabajo_id
+                   where va.archivo_id = a.id
+                     and (not t.confidencial or $3::boolean
+                          or t.responsable_persona_id = $4
+                          or exists (select 1 from flujo.trabajo_etapa pe_ where pe_.trabajo_id = t.id and pe_.responsable_persona_id = $4)
+                          or exists (select 1 from flujo.trabajo_participante pp_ where pp_.trabajo_id = t.id and pp_.persona_id = $4)))
+          or exists (select 1 from tic.ticket_archivo ta
+                       join tic.ticket k on k.id = ta.ticket_id
+                      where ta.archivo_id = a.id
+                        and (not k.confidencial or $3::boolean or k.asignado_persona_id = $4))
+        )
+      order by a.id limit 1`,
+    [hash, exceptoId, acceso.verConfidenciales, acceso.personaId],
   );
   return rows[0] ?? null;
 }

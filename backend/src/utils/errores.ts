@@ -2,6 +2,7 @@
 export class ErrorApp extends Error {
   constructor(public status: number, mensaje: string, public codigo = 'error') {
     super(mensaje);
+    this.name = 'ErrorApp';
   }
 }
 

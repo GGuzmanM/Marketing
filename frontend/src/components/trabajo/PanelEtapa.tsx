@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, mensajeDe, type Catalogos, type DecisionVersion, type EtapaTrabajo, type OpcionesTrabajo, type TrabajoDetalle, type VersionEtapa } from '../../services/api';
 import { CANALES_DECISION, DECISIONES, ESTADOS_ETAPA, ESTADOS_VERSION, hoyISO, verFechaHora } from '../../services/formato';
 import { Avatar, Campo, EstadoEtiqueta } from '../Campo';
@@ -13,24 +13,29 @@ const TIPO_ETAPA: Record<string, string> = {
 };
 
 /** Una etapa del trabajo: lo que se está haciendo ahora (editable) y todas sus versiones anteriores. */
-export function PanelEtapa({ t, etapa, opciones, catalogos, alCambiar }: {
-  t: TrabajoDetalle; etapa: EtapaTrabajo; opciones: OpcionesTrabajo | null; catalogos: Catalogos | null; alCambiar: () => void;
+export function PanelEtapa({ t, etapa, opciones, catalogos, alCambiar, alCambiarSucio }: {
+  t: TrabajoDetalle; etapa: EtapaTrabajo; opciones: OpcionesTrabajo | null; catalogos: Catalogos | null;
+  alCambiar: () => void; alCambiarSucio?: (sucio: boolean) => void;
 }) {
   const avisar = useAvisos();
   const { pedirTexto } = useDialogo();
+  const [reasignando, setReasignando] = useState(false);
   const esActual = etapa.id === t.etapa_actual_id;
   const ultima = etapa.versiones.at(-1) ?? null;
   const editable = esActual && t.permisos.editar && ultima?.estado === 'borrador' && ['en_curso', 'por_corregir'].includes(t.estado);
   const abierta = !['aprobada', 'omitida', 'descartada'].includes(etapa.estado);
 
   const reasignar = async (personaId: string) => {
-    if (!personaId) return;
+    if (!personaId || reasignando) return;
+    setReasignando(true);
     try {
       await api.put(`/trabajos/${t.codigo}/etapas/${etapa.id}`, { responsablePersonaId: personaId });
       avisar('Responsable de la etapa actualizado.');
       alCambiar();
     } catch (err) {
       avisar((err as Error).message, 'error');
+    } finally {
+      setReasignando(false);
     }
   };
 
@@ -66,8 +71,8 @@ export function PanelEtapa({ t, etapa, opciones, catalogos, alCambiar }: {
           {etapa.responsable ? <><Avatar nombre={etapa.responsable} chico />{etapa.responsable}</> : <span className="tenue">Sin asignar</span>}
         </span>
         {t.permisos.dirigir && abierta && (
-          <select aria-label="Cambiar responsable de la etapa" value="" onChange={e => reasignar(e.target.value)} style={{ width: 'auto' }}>
-            <option value="">Cambiar…</option>
+          <select aria-label="Cambiar responsable de la etapa" value="" disabled={reasignando} onChange={e => reasignar(e.target.value)} style={{ width: 'auto' }}>
+            <option value="">{reasignando ? 'Cambiando…' : 'Cambiar…'}</option>
             {catalogos?.responsables?.filter(p => p.id !== etapa.responsable_persona_id).map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
           </select>
         )}
@@ -86,7 +91,7 @@ export function PanelEtapa({ t, etapa, opciones, catalogos, alCambiar }: {
 
       {editable && ultima && (
         <Editor key={ultima.id} t={t} etapa={etapa} version={ultima} opciones={opciones} catalogos={catalogos} alCambiar={alCambiar}
-          alOmitir={etapa.opcional ? omitir : undefined} />
+          alCambiarSucio={alCambiarSucio} alOmitir={etapa.opcional ? omitir : undefined} />
       )}
 
       {anteriores.length > 0 && (
@@ -106,9 +111,9 @@ function medida(texto: string) {
   return palabras ? `${palabras} ${palabras === 1 ? 'palabra' : 'palabras'} · unos ${duracion} leído en voz alta` : 'Sin texto todavía';
 }
 
-function Editor({ t, etapa, version, opciones, catalogos, alCambiar, alOmitir }: {
+function Editor({ t, etapa, version, opciones, catalogos, alCambiar, alCambiarSucio, alOmitir }: {
   t: TrabajoDetalle; etapa: EtapaTrabajo; version: VersionEtapa; opciones: OpcionesTrabajo | null; catalogos: Catalogos | null;
-  alCambiar: () => void; alOmitir?: () => void;
+  alCambiar: () => void; alCambiarSucio?: (sucio: boolean) => void; alOmitir?: () => void;
 }) {
   const avisar = useAvisos();
   const { usuario } = useSesion();
@@ -149,11 +154,21 @@ function Editor({ t, etapa, version, opciones, catalogos, alCambiar, alOmitir }:
 
   const alTerminar = async () => {
     setError('');
+    if (faltaMaterial) {
+      return setError('Suba el archivo (arrástrelo a la etapa) o agregue un enlace antes de terminar.');
+    }
+    if (esPublicacion) {
+      if (!pub.tipo) return setError('Indique qué se hizo (publicado, impreso, entregado o instalado).');
+      if (!pub.canalId) return setError('Elija el canal de publicación o entrega.');
+      if (!pub.fecha) return setError('Indique la fecha en que se publicó o entregó.');
+      if (pub.cantidad && !/^\d+$/.test(pub.cantidad.trim())) return setError('La cantidad debe ser un número entero.');
+    }
     setOcupado('terminar');
     try {
       if (sucio) await guardar();
       const r = await api.post<{ estado: string; enRevision: boolean }>(`/trabajos/${t.codigo}/etapas/${etapa.id}/terminar`,
         esPublicacion ? { publicacion: pub } : {});
+      alCambiarSucio?.(false);
       avisar(r.enRevision ? `${etapa.nombre} enviada a revisión.` : esPublicacion ? 'Registrado. El trabajo quedó cerrado.' : `${etapa.nombre} terminada.`);
       alCambiar();
     } catch (err) {
@@ -164,14 +179,26 @@ function Editor({ t, etapa, version, opciones, catalogos, alCambiar, alOmitir }:
     }
   };
 
-  // Ctrl+S guarda el borrador
+  // Avisa al padre y al navegador si hay cambios sin guardar en el borrador
+  useEffect(() => {
+    alCambiarSucio?.(sucio);
+    if (!sucio) return;
+    const avisarSalida = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+    window.addEventListener('beforeunload', avisarSalida);
+    return () => window.removeEventListener('beforeunload', avisarSalida);
+  }, [sucio, alCambiarSucio]);
+  useEffect(() => () => { alCambiarSucio?.(false); }, [alCambiarSucio]);
+
+  // Ctrl+S guarda el borrador (usa ref para no re-registrar el listener en cada tecla)
+  const guardarAtajoRef = useRef(() => {});
+  guardarAtajoRef.current = () => { if (sucio && !ocupado) void alGuardar(); };
   useEffect(() => {
     const tecla = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (sucio && !ocupado) alGuardar(); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); guardarAtajoRef.current(); }
     };
     window.addEventListener('keydown', tecla);
     return () => window.removeEventListener('keydown', tecla);
-  });
+  }, []);
 
   const poner = (campo: keyof typeof pub) => (e: { target: { value: string } }) => setPub({ ...pub, [campo]: e.target.value });
 
@@ -231,7 +258,7 @@ function Editor({ t, etapa, version, opciones, catalogos, alCambiar, alOmitir }:
               <input type="url" value={pub.enlace} onChange={poner('enlace')} maxLength={500} placeholder="https://" />
             </Campo>
             <Campo etiqueta="Cantidad" ayuda="Para impresos o entregas.">
-              <input inputMode="numeric" value={pub.cantidad} onChange={poner('cantidad')} maxLength={6} />
+              <input inputMode="numeric" value={pub.cantidad} onChange={e => setPub({ ...pub, cantidad: e.target.value.replace(/\D/g, '') })} maxLength={6} />
             </Campo>
             <Campo etiqueta="Sede">
               <select value={pub.sedeId} onChange={poner('sedeId')}>

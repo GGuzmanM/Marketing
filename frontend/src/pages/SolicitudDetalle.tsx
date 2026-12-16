@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { api, type Catalogos, type TicketDetalle, type TrabajoResumen } from '../services/api';
+import { api, esAborto, type Catalogos, type TicketDetalle, type TrabajoResumen } from '../services/api';
 import { useSesion } from '../services/sesion';
 import { AccionesTicket } from '../components/AccionesTicket';
 import { ESTADOS, ESTADOS_TRABAJO, PRIORIDADES, verFecha, verFechaHora } from '../services/formato';
@@ -33,14 +33,30 @@ export function SolicitudDetalle() {
   const veTrabajos = puede('trabajo.ver');
   const [trabajos, setTrabajos] = useState<TrabajoResumen[]>([]);
 
-  const cargar = useCallback(() => {
-    api.get<TicketDetalle>(`/tickets/${codigo}`).then(setT).catch(e => setError(e.message));
-    if (veTrabajos) api.get<{ trabajos: TrabajoResumen[] }>(`/trabajos?ticket=${codigo}`).then(r => setTrabajos(r.trabajos)).catch(() => setTrabajos([]));
+  const cargar = useCallback((signal?: AbortSignal) => {
+    setError('');
+    api.get<TicketDetalle>(`/tickets/${codigo}`, signal)
+      .then(setT)
+      .catch(e => { if (!esAborto(e)) setError(e.message); });
+    if (veTrabajos) {
+      api.get<{ trabajos: TrabajoResumen[] }>(`/trabajos?ticket=${codigo}`, signal)
+        .then(r => setTrabajos(r.trabajos))
+        .catch(e => { if (!esAborto(e)) setTrabajos([]); });
+    }
   }, [codigo, veTrabajos]);
 
-  useEffect(cargar, [cargar]);
   useEffect(() => {
-    api.get<Catalogos>('/catalogos').then(setCatalogos).catch(() => setCatalogos(null));
+    setT(null);
+    setTrabajos([]);
+    setError('');
+    const ctrl = new AbortController();
+    cargar(ctrl.signal);
+    return () => ctrl.abort();
+  }, [cargar]);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    api.getCacheado<Catalogos>('/catalogos', 120_000, ctrl.signal).then(setCatalogos).catch(() => {});
+    return () => ctrl.abort();
   }, []);
 
   const volver = <Link to="/solicitudes" className="volver"><Icono nombre="atras" tamano={16} />Solicitudes</Link>;
@@ -71,7 +87,7 @@ export function SolicitudDetalle() {
 
       <div className="columnas">
         <div className="pila">
-          <AccionesTicket t={t} catalogos={catalogos} alCambiar={cargar} />
+          <AccionesTicket t={t} catalogos={catalogos} alCambiar={() => cargar()} />
           {motivoEstado && (
             <p className={`aviso ${t.estado === 'requiere_info' ? 'aviso-alerta' : 'aviso-error'}`} style={{ margin: 0 }}>
               <strong>{MOTIVOS_ESTADO[t.estado]}</strong> {motivoEstado}
@@ -130,7 +146,7 @@ export function SolicitudDetalle() {
             <section className="tarjeta">
               <h2>Adjuntos{t.archivos.length > 0 && <span className="tenue"> · {t.archivos.length}</span>}</h2>
               {t.puedeAdjuntar ? (
-                <ZonaArchivos destino={{ tipo: 'ticket', ticket: t.codigo }} archivos={t.archivos} alCambiar={cargar}
+                <ZonaArchivos destino={{ tipo: 'ticket', ticket: t.codigo }} archivos={t.archivos} alCambiar={() => cargar()}
                   puedeDescargar={puede('archivo.descargar_original')}
                   puedeQuitar={a => puede('archivo.eliminar') || a.subido_por_usuario_id === usuario?.id}
                   ayuda="Referencias, logos, textos o fotos que mandó el área. Se guardan en la NAS, en la carpeta de la solicitud." />

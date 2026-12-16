@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import * as Auth from '../services/auth.service.js';
-import { COOKIE_SESION, opcionesCookie, origen } from '../middlewares/sesion.js';
+import { COOKIE_SESION, opcionesBorrarCookie, opcionesCookie, origen } from '../middlewares/sesion.js';
 
 const esquemaLogin = z.object({
   usuario: z.string().trim().min(1, 'Escriba su usuario.').max(100),
@@ -26,7 +26,7 @@ export async function login(req: Request, res: Response) {
 export async function logout(req: Request, res: Response) {
   const token = req.cookies?.[COOKIE_SESION];
   if (req.usuario && token) await Auth.cerrarSesion(token, req.usuario.id, origen(req));
-  res.clearCookie(COOKIE_SESION, { path: '/' });
+  res.clearCookie(COOKIE_SESION, opcionesBorrarCookie());
   res.json({ ok: true });
 }
 

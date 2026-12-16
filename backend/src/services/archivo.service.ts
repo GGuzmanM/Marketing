@@ -13,6 +13,7 @@ import * as Evento from '../models/eventoSeguridad.model.js';
 import * as Trabajos from './trabajo.service.js';
 import * as Tickets from './ticket.service.js';
 import { ErrorApp, invalido, noEncontrado, prohibido } from '../utils/errores.js';
+import { logger } from '../utils/logger.js';
 import { huellaToken } from '../utils/seguridad.js';
 import {
   CARPETA_PAPELERA, CARPETA_SUBIDAS, CARPETA_VISTAS, claseDe, conMiniatura, existe, extensionBloqueada, firmaValida, limpiar, mimeDe, partirNombre,
@@ -31,18 +32,37 @@ export type Destino =
 export const TAMANO_PARTE = 8 * 1024 * 1024;
 const MAXIMO_POR_PETICION = 64 * 1024 * 1024;
 const MAXIMO_EVIDENCIA = 50 * 1024 * 1024;
+const TTL_ALMACEN_MS = 60_000;
 
 const conflicto = (m: string, codigo = 'estado') => new ErrorApp(409, m, codigo);
 
 // ---------------------------------------------------------------------
-// Almacén: dónde se guarda y si se puede escribir
+// Almacén: dónde se guarda y si se puede escribir (soporte multi-almacén con TTL)
 // ---------------------------------------------------------------------
-let almacenCache: A.Almacen | null = null;
+let almacenActivoCache: { valor: A.Almacen; en: number } | null = null;
+const almacenesPorId = new Map<number, { valor: A.Almacen; en: number }>();
 
 async function ubicacion() {
-  almacenCache ??= await A.almacenActivo(bd());
-  if (!almacenCache) throw new ErrorApp(503, 'No hay un almacén de archivos configurado. Avise a TI.', 'almacen');
-  return { almacen: almacenCache, raiz: raizAlmacen(almacenCache.ruta_base) };
+  const ahora = Date.now();
+  if (!almacenActivoCache || ahora - almacenActivoCache.en > TTL_ALMACEN_MS) {
+    const activo = await A.almacenActivo(bd());
+    if (!activo) throw new ErrorApp(503, 'No hay un almacén de archivos configurado. Avise a TI.', 'almacen');
+    almacenActivoCache = { valor: activo, en: ahora };
+    almacenesPorId.set(activo.id, almacenActivoCache);
+  }
+  return { almacen: almacenActivoCache.valor, raiz: raizAlmacen(almacenActivoCache.valor.ruta_base) };
+}
+
+async function ubicacionDe(almacenId: number) {
+  const ahora = Date.now();
+  const guardado = almacenesPorId.get(almacenId);
+  if (guardado && ahora - guardado.en <= TTL_ALMACEN_MS) {
+    return { almacen: guardado.valor, raiz: raizAlmacen(guardado.valor.ruta_base) };
+  }
+  const encontrado = await A.almacenPorId(bd(), almacenId);
+  if (!encontrado) return ubicacion();
+  almacenesPorId.set(almacenId, { valor: encontrado, en: ahora });
+  return { almacen: encontrado, raiz: raizAlmacen(encontrado.ruta_base) };
 }
 
 /** Ruta que el equipo usa en el Explorador de Windows para llegar a la misma carpeta. */
@@ -54,6 +74,7 @@ function raizParaElEquipo(almacen: A.Almacen) {
 let ultimaPrueba: { en: number; estado: EstadoAlmacen } | null = null;
 
 export async function estadoAlmacen(forzar = false) {
+  if (forzar) almacenActivoCache = null;
   const { almacen, raiz } = await ubicacion();
   const vigencia = ultimaPrueba?.estado.disponible ? 60_000 : 10_000;
   if (forzar || !ultimaPrueba || Date.now() - ultimaPrueba.en > vigencia) {
@@ -83,7 +104,7 @@ function traducir(e: unknown) {
   if (codigo === 'ENOSPC') return new ErrorApp(507, 'La NAS se quedó sin espacio. Avise a TI.', 'almacen');
   if (codigo && /^E[A-Z]+$/.test(codigo) && (e as NodeJS.ErrnoException).syscall) {
     ultimaPrueba = null;
-    console.error('[archivos]', e);
+    logger.error('Error de E/S en el almacén de archivos', { err: e, codigo });
     return new ErrorApp(503, 'No se pudo guardar el archivo en la NAS. Intente de nuevo; si se repite, avise a TI.', 'almacen');
   }
   return e;
@@ -99,8 +120,13 @@ async function carpetaTrabajo(c: Consulta, almacenId: number, raiz: string, t: {
   // Si el título cambia, la carpeta no se renombra: manda el código
   const usada = await A.carpetaExistente(c, almacenId, prefijo);
   if (usada) return { ruta: usada.split('/').slice(0, 3).join('/'), nueva: false };
-  const enDisco = (await fs.readdir(rutaAbsoluta(raiz, `${anio}/${area}`)).catch(() => [] as string[]))
-    .find(n => n.startsWith(`${t.codigo}_`));
+  let nombres: string[] = [];
+  try {
+    nombres = await fs.readdir(rutaAbsoluta(raiz, `${anio}/${area}`));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') throw e;
+  }
+  const enDisco = nombres.find(n => n.startsWith(`${t.codigo}_`));
   if (enDisco) return { ruta: `${anio}/${area}/${enDisco}`, nueva: false };
   return { ruta: `${prefijo}${limpiar(t.titulo, 30) || 'trabajo'}`, nueva: true };
 }
@@ -113,11 +139,17 @@ interface Lugar {
 }
 
 /** Revisa que la persona pueda adjuntar a ese destino ahora mismo y dice dónde se guarda. */
-async function resolverDestino(c: Consulta, u: Usuario, d: Destino, archivo: { extension: string; tamano: number }): Promise<Lugar> {
+async function resolverDestino(
+  c: Consulta,
+  u: Usuario,
+  d: Destino,
+  archivo: { extension: string; tamano: number },
+  bloquear = false,
+): Promise<Lugar> {
   const { almacen, raiz } = await ubicacion();
   if (d.tipo === 'ticket') {
     if (!u.permisos.includes('ticket.ver')) throw prohibido();
-    const tk = await Ticket.buscarPorCodigo(c, d.ticket);
+    const tk = await Ticket.buscarPorCodigo(c, d.ticket, bloquear);
     if (!tk || !Tickets.puedeVer(u, tk)) throw noEncontrado('No existe una solicitud con ese código.');
     if (Tickets.FINALES.includes(tk.estado)) throw conflicto('La solicitud ya está cerrada: no admite más adjuntos.');
     return {
@@ -127,7 +159,7 @@ async function resolverDestino(c: Consulta, u: Usuario, d: Destino, archivo: { e
     };
   }
 
-  const { t, participa } = await Trabajos.cargar(c, u, d.trabajo);
+  const { t, participa } = await Trabajos.cargar(c, u, d.trabajo, bloquear);
   const v = (await T.versiones(c, t.id)).find(x => x.id === d.versionId);
   if (!v) throw noEncontrado('La versión no pertenece a este trabajo.');
   const e = (await T.etapas(c, t.id)).find(x => x.id === v.trabajo_etapa_id)!;
@@ -161,7 +193,7 @@ async function resolverDestino(c: Consulta, u: Usuario, d: Destino, archivo: { e
 // ---------------------------------------------------------------------
 // Subida por partes (reanudable)
 // ---------------------------------------------------------------------
-const huellas = new Map<string, { hash: Hash; bytes: number }>();
+const huellas = new Map<string, { hash: Hash; bytes: number; vistoEn: number }>();
 const recibiendo = new Set<string>();
 
 const tamanoEnDisco = (ruta: string) => fs.stat(ruta).then(s => s.size, () => 0);
@@ -170,7 +202,7 @@ async function subidaPropia(u: Usuario, uuid: string) {
   const a = await A.buscarPorUuid(bd(), uuid);
   if (!a || a.creado_por !== u.id) throw noEncontrado('No existe esa subida.');
   if (a.estado !== 'subiendo') throw conflicto('Esa subida ya terminó.', 'terminada');
-  const { raiz } = await ubicacion();
+  const { raiz } = await ubicacionDe(a.almacen_id);
   return { a, raiz, parte: rutaAbsoluta(raiz, a.ruta_relativa) };
 }
 
@@ -219,17 +251,20 @@ export async function recibirParte(u: Usuario, uuid: string, desde: number, fluj
     if (restante <= 0) return { ok: true as const, recibido: actual };
 
     let huella = huellas.get(uuid);
-    if (actual === 0) huellas.set(uuid, huella = { hash: createHash('sha256'), bytes: 0 });
+    if (actual === 0) huellas.set(uuid, huella = { hash: createHash('sha256'), bytes: 0, vistoEn: Date.now() });
     else if (huella && huella.bytes !== actual) { huellas.delete(uuid); huella = undefined; }
 
-    // Lo que sobra no se escribe, pero se lee hasta el final: cortar la conexión a media parte
-    // dejaría al navegador sin saber por qué falló
     let llegado = 0;
     let exceso: ErrorApp | null = null;
+    const limiteDescarte = Math.min(restante, MAXIMO_POR_PETICION) + 2 * 1024 * 1024;
     const contador = new Transform({
       transform(trozo: Buffer, _codificacion, listo) {
-        if (exceso) return listo();
         llegado += trozo.length;
+        if (exceso) {
+          // Evita drenar streams infinitos de un cliente malicioso
+          if (llegado > limiteDescarte) return listo(exceso);
+          return listo();
+        }
         if (llegado > restante) exceso = new ErrorApp(400, 'Llegaron más datos que el tamaño declarado del archivo.', 'datos_invalidos');
         else if (llegado > MAXIMO_POR_PETICION) exceso = new ErrorApp(413, 'La parte enviada es demasiado grande.', 'datos_invalidos');
         if (exceso) return listo();
@@ -241,16 +276,22 @@ export async function recibirParte(u: Usuario, uuid: string, desde: number, fluj
       await fs.mkdir(path.dirname(parte), { recursive: true });
       await pipeline(flujo, contador, createWriteStream(parte, { flags: 'a' }));
     } catch (e) {
-      // Lo que alcanzó a escribirse se conserva para reanudar; la huella se recalcula al terminar
       huellas.delete(uuid);
+      if (exceso) {
+        await fs.truncate(parte, actual).catch(err => logger.warn('Error al truncar parte tras exceso', { uuid, err }));
+        throw exceso;
+      }
       throw traducir(e);
     }
     if (exceso) {
       huellas.delete(uuid);
-      await fs.truncate(parte, actual).catch(() => {});
+      await fs.truncate(parte, actual).catch(err => logger.warn('Error al truncar parte tras exceso', { uuid, err }));
       throw exceso;
     }
-    if (huella) huella.bytes = actual + llegado;
+    if (huella) {
+      huella.bytes = actual + llegado;
+      huella.vistoEn = Date.now();
+    }
     await A.tocar(bd(), a.id);
     return { ok: true as const, recibido: actual + llegado };
   } finally {
@@ -259,77 +300,116 @@ export async function recibirParte(u: Usuario, uuid: string, desde: number, fluj
 }
 
 export async function cancelarSubida(u: Usuario, uuid: string) {
-  const { a, parte } = await subidaPropia(u, uuid);
-  huellas.delete(uuid);
-  await fs.unlink(parte).catch(() => {});
-  await A.borrar(bd(), a.id);
-  return { ok: true };
+  if (recibiendo.has(uuid)) throw conflicto('Hay una parte en curso para este archivo. Intente nuevamente en un segundo.', 'ocupado');
+  recibiendo.add(uuid);
+  try {
+    const { a, parte } = await subidaPropia(u, uuid);
+    huellas.delete(uuid);
+    await fs.unlink(parte).catch(e => {
+      if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') logger.warn('No se pudo borrar parte al cancelar subida', { uuid, err: e });
+    });
+    await conContexto({ usuarioId: u.id, ip: u.ip, motivo: 'Subida cancelada' }, c => A.borrar(c, a.id));
+    return { ok: true };
+  } finally {
+    recibiendo.delete(uuid);
+  }
 }
 
 /** Comprueba que llegó completo, lo mueve a su carpeta definitiva y lo adjunta a su destino. */
 export async function terminarSubida(u: Usuario, uuid: string) {
-  const { a, raiz, parte } = await subidaPropia(u, uuid);
-  const recibido = await tamanoEnDisco(parte);
-  if (recibido !== a.tamano_bytes) throw conflicto('La subida no está completa. Vuelva a intentarlo.', 'incompleta');
-  const guardada = huellas.get(uuid);
-  let hash: string;
+  if (recibiendo.has(uuid)) throw conflicto('Aún se está recibiendo una parte de este archivo.', 'ocupado');
+  recibiendo.add(uuid);
   try {
-    hash = guardada && guardada.bytes === recibido ? guardada.hash.digest('hex') : await sha256(parte);
-  } catch (e) { throw traducir(e); }
-  huellas.delete(uuid);
+    const { a, raiz, parte } = await subidaPropia(u, uuid);
+    const recibido = await tamanoEnDisco(parte);
+    if (recibido !== a.tamano_bytes) throw conflicto('La subida no está completa. Vuelva a intentarlo.', 'incompleta');
+    const guardada = huellas.get(uuid);
+    let hash: string;
+    try {
+      hash = guardada && guardada.bytes === recibido ? guardada.hash.digest('hex') : await sha256(parte);
+    } catch (e) { throw traducir(e); }
+    huellas.delete(uuid);
 
-  const destino = a.metadatos.destino as Destino;
-  let final = '';
-  let lugar: Lugar;
-  let relativa = '';
-  try {
-    lugar = await conContexto({ usuarioId: u.id, ip: u.ip }, async c => {
-      const l = await resolverDestino(c, u, destino, { extension: a.extension, tamano: a.tamano_bytes });
-      const { nombre, extension } = partirNombre(a.nombre_original);
-      for (let n = 1; ; n++) {
-        relativa = `${l.carpeta}/${l.prefijo}${nombre}${n > 1 ? `-${n}` : ''}${extension ? `.${extension}` : ''}`;
-        if (!(await A.rutaOcupada(c, a.almacen_id, relativa)) && !(await existe(rutaAbsoluta(raiz, relativa)))) break;
+    const destino = a.metadatos.destino as Destino;
+    let finalMovido = '';
+    let lugar: Lugar;
+    let relativa = '';
+    try {
+      lugar = await conContexto({ usuarioId: u.id, ip: u.ip }, async c => {
+        // Bloquea tanto la fila del archivo como la entidad destino (ticket/trabajo) para serializar nombres y estado
+        const bloqueado = await A.buscarPorUuid(c, uuid, true);
+        if (!bloqueado || bloqueado.creado_por !== u.id) throw noEncontrado('No existe esa subida.');
+        if (bloqueado.estado !== 'subiendo') throw conflicto('Esa subida ya terminó.', 'terminada');
+        const l = await resolverDestino(c, u, destino, { extension: bloqueado.extension, tamano: bloqueado.tamano_bytes }, true);
+        const { nombre, extension } = partirNombre(bloqueado.nombre_original);
+        for (let n = 1; ; n++) {
+          relativa = `${l.carpeta}/${l.prefijo}${nombre}${n > 1 ? `-${n}` : ''}${extension ? `.${extension}` : ''}`;
+          if (!(await A.rutaOcupada(c, bloqueado.almacen_id, relativa)) && !(await existe(rutaAbsoluta(raiz, relativa)))) break;
+        }
+        // Primero reservamos en la base (si hay conflicto UNIQUE, no tocamos el disco)
+        await A.actualizar(c, bloqueado.id, { ruta_relativa: relativa, hash_sha256: hash, estado: 'disponible' });
+        await l.vincular(c, bloqueado.id);
+        const destinoFinal = rutaAbsoluta(raiz, relativa);
+        await fs.mkdir(path.dirname(destinoFinal), { recursive: true });
+        await fs.rename(parte, destinoFinal);
+        finalMovido = destinoFinal;
+        return l;
+      });
+    } catch (e) {
+      // Solo devuelve el archivo si ESTA llamada efectivamente lo movió a destinoFinal
+      if (finalMovido) {
+        await fs.rename(finalMovido, parte).catch(err => logger.error('Error al revertir movimiento de archivo tras fallo de BD', { uuid, finalMovido, err }));
       }
-      const destinoFinal = rutaAbsoluta(raiz, relativa);
-      await fs.mkdir(path.dirname(destinoFinal), { recursive: true });
-      await fs.rename(parte, destinoFinal);
-      final = destinoFinal;
-      await A.actualizar(c, a.id, { ruta_relativa: relativa, hash_sha256: hash, estado: 'disponible' });
-      await l.vincular(c, a.id);
-      return l;
-    });
-  } catch (e) {
-    // Si la base no aceptó el cambio, el archivo vuelve a su lugar de espera
-    if (final && await existe(final)) await fs.rename(final, parte).catch(() => {});
-    throw traducir(e);
-  }
+      throw traducir(e);
+    }
 
-  await generarMiniatura(raiz, a.id, a.uuid, a.extension, relativa).catch(e => console.error('[archivos] miniatura', e));
-  if (lugar.trabajo) programar(() => escribirLeeme(lugar.trabajo!));
-  const repetido = await A.duplicado(bd(), hash, a.id);
-  const listo = (await A.buscarPorUuid(bd(), uuid))!;
-  return {
-    uuid,
-    nombre: listo.nombre_original,
-    extension: listo.extension,
-    tamano_bytes: listo.tamano_bytes,
-    tiene_miniatura: !!listo.miniatura_ruta,
-    duplicadoDe: repetido ? { nombre: repetido.nombre_original, trabajo: repetido.trabajo, ticket: repetido.ticket } : null,
-  };
+    await generarMiniatura(raiz, a.id, a.uuid, a.extension, relativa, { usuarioId: u.id, ip: u.ip })
+      .catch(e => logger.warn('Error generando miniatura', { uuid, err: e }));
+    if (lugar.trabajo) programarPorTrabajo(lugar.trabajo, () => escribirLeeme(lugar.trabajo!));
+    const repetido = await A.duplicado(bd(), hash, a.id, {
+      verConfidenciales: u.permisos.includes('confidencial.ver'),
+      personaId: u.personaId,
+    });
+    const listo = (await A.buscarPorUuid(bd(), uuid))!;
+    return {
+      uuid,
+      nombre: listo.nombre_original,
+      extension: listo.extension,
+      tamano_bytes: listo.tamano_bytes,
+      tiene_miniatura: !!listo.miniatura_ruta,
+      duplicadoDe: repetido ? { nombre: repetido.nombre_original, trabajo: repetido.trabajo, ticket: repetido.ticket } : null,
+    };
+  } finally {
+    recibiendo.delete(uuid);
+  }
 }
 
-async function generarMiniatura(raiz: string, id: number, uuid: string, extension: string, relativa: string) {
+let sharpCacheConfigurado = false;
+
+async function generarMiniatura(
+  raiz: string,
+  id: number,
+  uuid: string,
+  extension: string,
+  relativa: string,
+  ctx?: { usuarioId?: number | null; ip?: string | null },
+) {
   if (!conMiniatura(extension)) return;
   const sharp = (await import('sharp')).default;
   // Sin esto la librería deja abierto el original un rato y en Windows no se puede mover ni quitar enseguida
-  sharp.cache({ files: 0 });
+  if (!sharpCacheConfigurado) {
+    sharp.cache({ files: 0 });
+    sharpCacheConfigurado = true;
+  }
   const destino = `${CARPETA_VISTAS}/${uuid.slice(0, 2)}/${uuid}.webp`;
-  const imagen = sharp(rutaAbsoluta(raiz, relativa), { failOn: 'none' });
+  const imagen = sharp(rutaAbsoluta(raiz, relativa), { failOn: 'none', limitInputPixels: 100_000_000 });
   const datos = await imagen.metadata();
   await fs.mkdir(path.dirname(rutaAbsoluta(raiz, destino)), { recursive: true });
   await imagen.rotate().resize({ width: 720, height: 720, fit: 'inside', withoutEnlargement: true })
     .webp({ quality: 78 }).toFile(rutaAbsoluta(raiz, destino));
-  await A.actualizar(bd(), id, { miniatura_ruta: destino, ancho_px: datos.width ?? null, alto_px: datos.height ?? null });
+  await conContexto({ usuarioId: ctx?.usuarioId ?? null, ip: ctx?.ip ?? null }, c =>
+    A.actualizar(c, id, { miniatura_ruta: destino, ancho_px: datos.width ?? null, alto_px: datos.height ?? null }),
+  );
 }
 
 // ---------------------------------------------------------------------
@@ -384,10 +464,14 @@ export async function guardarAdjuntoSolicitante(
   let inicio = Buffer.alloc(0);
   let llegado = 0;
   let exceso = false;
+  const limiteDescarte = maximo + 6 * 1024 * 1024;
   const contador = new Transform({
     transform(trozo: Buffer, _codificacion, listo) {
-      if (exceso) return listo();
       llegado += trozo.length;
+      if (exceso) {
+        if (llegado > limiteDescarte) return listo(muyGrande());
+        return listo();
+      }
       if (llegado > maximo) { exceso = true; return listo(); }
       if (inicio.length < 16) inicio = Buffer.concat([inicio, trozo.subarray(0, 16 - inicio.length)]);
       huella.update(trozo);
@@ -399,6 +483,7 @@ export async function guardarAdjuntoSolicitante(
     await pipeline(flujo, contador, createWriteStream(parte));
   } catch (e) {
     await descartar();
+    if (exceso) throw muyGrande();
     throw traducir(e);
   }
   if (exceso || !llegado || !firmaValida(extension, inicio)) {
@@ -408,7 +493,7 @@ export async function guardarAdjuntoSolicitante(
   }
 
   // 2. Pasa a la carpeta de la solicitud y queda adjunto
-  let final = '';
+  let finalMovido = '';
   let relativa = '';
   let nuevo: { id: number; uuid: string };
   try {
@@ -419,36 +504,46 @@ export async function guardarAdjuntoSolicitante(
         relativa = `${carpeta}/${t.codigo}_${nombre}${n > 1 ? `-${n}` : ''}.${extension}`;
         if (!(await A.rutaOcupada(c, almacen.id, relativa)) && !(await existe(rutaAbsoluta(raiz, relativa)))) break;
       }
-      const destino = rutaAbsoluta(raiz, relativa);
-      await fs.mkdir(path.dirname(destino), { recursive: true });
-      await fs.rename(parte, destino);
-      final = destino;
       const a = await A.crearDisponible(c, {
         almacenId: almacen.id, ruta: relativa, nombreOriginal: original, extension, mime: mimeDe(extension), tamano: llegado,
         hash: huella.digest('hex'), metadatos: { destino: { tipo: 'ticket', ticket: t.codigo }, origen: 'solicitante' },
       });
       await A.vincularTicket(c, t.id, a.id);
+      const destino = rutaAbsoluta(raiz, relativa);
+      await fs.mkdir(path.dirname(destino), { recursive: true });
+      await fs.rename(parte, destino);
+      finalMovido = destino;
       return a;
     });
   } catch (e) {
-    // Si la base no lo aceptó, no queda un archivo suelto en la carpeta
-    if (final) await fs.unlink(final).catch(() => {});
+    if (finalMovido) {
+      await fs.unlink(finalMovido).catch(err => logger.error('Error limpiando adjunto tras fallo de BD', { finalMovido, err }));
+    }
     await descartar();
     throw traducir(e);
   }
-  await generarMiniatura(raiz, nuevo.id, nuevo.uuid, extension, relativa).catch(e => console.error('[archivos] miniatura', e));
+  await generarMiniatura(raiz, nuevo.id, nuevo.uuid, extension, relativa, { ip: d.ip })
+    .catch(e => logger.warn('Error generando miniatura de adjunto solicitante', { uuid: nuevo.uuid, err: e }));
   return { nombre: original, tamano_bytes: llegado };
 }
 
-/** Borra las partes de subidas que nadie retomó en dos días. */
+/** Borra las partes de subidas que nadie retomó en dos días y depura hashes huérfanos en memoria. */
 export async function limpiarSubidasAbandonadas() {
-  const { raiz } = await ubicacion();
+  const ahora = Date.now();
+  for (const [uuid, h] of huellas) {
+    if (!recibiendo.has(uuid) && ahora - h.vistoEn > 3600_000) huellas.delete(uuid);
+  }
+
   for (const a of await A.subidasAbandonadas(bd(), 48)) {
+    if (recibiendo.has(a.uuid)) continue;
+    huellas.delete(a.uuid);
+    const { raiz } = await ubicacionDe(a.almacen_id);
     await fs.unlink(rutaAbsoluta(raiz, a.ruta_relativa)).catch(() => {});
     await A.borrar(bd(), a.id);
   }
   // Evidencias que nunca se unieron a una decisión: a la papelera, para que no queden sueltas en la carpeta
   for (const a of await A.evidenciasSueltas(bd(), 48)) {
+    const { raiz } = await ubicacionDe(a.almacen_id);
     const papelera = `${CARPETA_PAPELERA}/${new Date().toISOString().slice(0, 7)}/${a.uuid}_${path.basename(a.ruta_relativa)}`;
     try {
       await fs.mkdir(path.dirname(rutaAbsoluta(raiz, papelera)), { recursive: true });
@@ -456,7 +551,7 @@ export async function limpiarSubidasAbandonadas() {
       await A.actualizar(bd(), a.id, { ruta_relativa: papelera, estado: 'eliminado', eliminado: true, miniatura_ruta: null });
       if (a.miniatura_ruta) await fs.unlink(rutaAbsoluta(raiz, a.miniatura_ruta)).catch(() => {});
     } catch (e) {
-      console.error('[archivos] evidencia suelta', a.uuid, e);
+      logger.error('Error limpiando evidencia suelta', { uuid: a.uuid, err: e });
     }
   }
 }
@@ -482,11 +577,11 @@ async function exigirAcceso(c: Consulta, u: Usuario, a: A.Archivo) {
   return v;
 }
 
-export async function abrir(u: Usuario, uuid: string, modo: 'ver' | 'descargar' | 'miniatura') {
+export async function abrir(u: Usuario, uuid: string, modo: 'ver' | 'descargar' | 'miniatura', agente: string | null = null) {
   const a = await A.buscarPorUuid(bd(), uuid);
   if (!a || a.estado !== 'disponible') throw noEncontrado('No existe ese archivo.');
   await exigirAcceso(bd(), u, a);
-  const { raiz } = await ubicacion();
+  const { raiz } = await ubicacionDe(a.almacen_id);
   if (modo === 'miniatura') {
     if (!a.miniatura_ruta) throw noEncontrado('Este archivo no tiene miniatura.');
     return { ruta: rutaAbsoluta(raiz, a.miniatura_ruta), mime: 'image/webp', nombre: `${a.uuid}.webp`, adjunto: false };
@@ -494,12 +589,17 @@ export async function abrir(u: Usuario, uuid: string, modo: 'ver' | 'descargar' 
   // Solo se muestra dentro del navegador lo que no puede ejecutar nada; lo demás se descarga
   const adjunto = modo === 'descargar' || claseDe(a.extension) === 'otro';
   if (adjunto && !u.permisos.includes('archivo.descargar_original')) throw prohibido('No tiene permiso para descargar archivos originales.');
+  const ruta = rutaAbsoluta(raiz, a.ruta_relativa);
+  if (!(await existe(ruta))) throw noEncontrado('El archivo no está en la NAS. Avise a TI.');
   // Queda anotado quién se llevó un original (RNF-04); verlo en pantalla no cuenta como descarga
   if (adjunto) {
-    await Evento.registrar(bd(), { tipo: 'descarga_archivo', usuarioId: u.id, ip: u.ip, detalle: { archivo: a.uuid, nombre: a.nombre_original } });
+    await Evento.registrar(bd(), {
+      tipo: 'descarga_archivo', usuarioId: u.id, ip: u.ip, agente,
+      detalle: { archivo: a.uuid, nombre: a.nombre_original },
+    });
   }
   return {
-    ruta: rutaAbsoluta(raiz, a.ruta_relativa),
+    ruta,
     mime: adjunto && claseDe(a.extension) === 'otro' ? 'application/octet-stream' : mimeDe(a.extension),
     nombre: a.nombre_original,
     adjunto,
@@ -508,24 +608,31 @@ export async function abrir(u: Usuario, uuid: string, modo: 'ver' | 'descargar' 
 
 /** Quita un archivo de un borrador o de una solicitud. El archivo pasa a la papelera de la NAS; no se borra. */
 export async function eliminar(u: Usuario, uuid: string) {
-  const { raiz } = await ubicacion();
+  let raizArchivo = '';
   let miniatura: string | null = null;
   let movido: { de: string; a: string } | null = null;
   try {
     await conContexto({ usuarioId: u.id, ip: u.ip, motivo: 'Archivo quitado' }, async c => {
       const a = await A.buscarPorUuid(c, uuid, true);
       if (!a || a.estado !== 'disponible') throw noEncontrado('No existe ese archivo.');
+      const { raiz } = await ubicacionDe(a.almacen_id);
+      raizArchivo = raiz;
       const v = await exigirAcceso(c, u, a);
       const propio = a.creado_por === u.id;
       if (!propio && !u.permisos.includes('archivo.eliminar')) throw prohibido('Solo quien lo subió o quien coordina puede quitar este archivo.');
       if (v?.tipo === 'evidencia') throw conflicto('La evidencia de una decisión no se puede quitar.');
       if (v?.tipo === 'version') {
         if (v.version_estado !== 'borrador') throw conflicto('Esta versión ya se envió: sus archivos no se pueden quitar.');
-        const { participa } = await Trabajos.cargar(c, u, v.codigo);
+        const { participa } = await Trabajos.cargar(c, u, v.codigo, true);
         if (!Trabajos.puedeEditar(u, participa)) throw prohibido();
         await A.desvincularVersion(c, a.id);
       }
-      if (v?.tipo === 'ticket') await A.desvincularTicket(c, a.id);
+      if (v?.tipo === 'ticket') {
+        const tk = await Ticket.buscarPorCodigo(c, v.codigo, true);
+        if (!tk || !Tickets.puedeVer(u, tk)) throw noEncontrado('No existe ese archivo.');
+        if (Tickets.FINALES.includes(tk.estado)) throw conflicto('La solicitud ya está cerrada: no se pueden quitar sus archivos.');
+        await A.desvincularTicket(c, a.id);
+      }
 
       const mes = new Date().toISOString().slice(0, 7);
       const papelera = `${CARPETA_PAPELERA}/${mes}/${a.uuid}_${path.basename(a.ruta_relativa)}`;
@@ -538,10 +645,10 @@ export async function eliminar(u: Usuario, uuid: string) {
     });
   } catch (e) {
     const m = movido as { de: string; a: string } | null;
-    if (m) await fs.rename(m.de, m.a).catch(() => {});
+    if (m) await fs.rename(m.de, m.a).catch(err => logger.error('Error revirtiendo archivo desde papelera', { uuid, err }));
     throw traducir(e);
   }
-  if (miniatura) await fs.unlink(rutaAbsoluta(raiz, miniatura)).catch(() => {});
+  if (miniatura && raizArchivo) await fs.unlink(rutaAbsoluta(raizArchivo, miniatura)).catch(() => {});
   return { ok: true };
 }
 
@@ -560,13 +667,23 @@ export async function evidenciaParaDecision(c: Consulta, u: Usuario, uuid: strin
 // Lo que el sistema deja ordenado en la carpeta del trabajo
 // ---------------------------------------------------------------------
 const tareas = new Set<Promise<void>>();
+const colasPorTrabajo = new Map<string, Promise<void>>();
 
-/** Tareas que no deben demorar la respuesta (copiar un video puede tardar). Si fallan, quedan en el registro. */
-function programar(tarea: () => Promise<void>) {
-  const p = tarea().catch(e => { console.error('[archivos]', e); });
-  tareas.add(p);
-  void p.finally(() => tareas.delete(p));
+/** Tareas serializadas por código de trabajo para evitar colisiones concurrentes en FINAL/ y LEEME.txt. */
+function programarPorTrabajo(codigo: string, tarea: () => Promise<void>) {
+  const clave = codigo.toUpperCase();
+  const previa = colasPorTrabajo.get(clave) ?? Promise.resolve();
+  const siguiente = previa.then(tarea).catch(e => {
+    logger.error('Error en tarea de carpeta del trabajo', { codigo: clave, err: e });
+  });
+  colasPorTrabajo.set(clave, siguiente);
+  tareas.add(siguiente);
+  void siguiente.finally(() => {
+    tareas.delete(siguiente);
+    if (colasPorTrabajo.get(clave) === siguiente) colasPorTrabajo.delete(clave);
+  });
 }
+
 export const esperarTareas = async () => { while (tareas.size) await Promise.all([...tareas]); };
 
 /** Ruta de la carpeta del trabajo para abrirla en el Explorador (null si aún no tiene archivos). */
@@ -604,7 +721,7 @@ async function escribirLeeme(codigo: string) {
     '',
     `Actualizado: ${new Date().toLocaleString('es-PE', { timeZone: 'America/Lima' })}`,
   ].filter(l => l !== null);
-  await fs.writeFile(path.join(rutaAbsoluta(raiz, carpeta.ruta), 'LEEME.txt'), '﻿' + lineas.join('\r\n') + '\r\n', 'utf8');
+  await fs.writeFile(path.join(rutaAbsoluta(raiz, carpeta.ruta), 'LEEME.txt'), '\uFEFF' + lineas.join('\r\n') + '\r\n', 'utf8');
 }
 
 /** Deja en FINAL una copia de la versión aprobada, con el nombre del trabajo. */
@@ -630,5 +747,5 @@ async function copiarFinal(codigo: string) {
   await escribirLeeme(codigo);
 }
 
-/** Tras aprobarse (o deshacerse) la versión final: actualiza FINAL y el LEEME sin demorar la respuesta. */
-export const actualizarFinal = (codigo: string) => programar(() => copiarFinal(codigo));
+/** Tras aprobarse (o deshacerse/descartarse) la versión final: actualiza FINAL y el LEEME sin demorar la respuesta. */
+export const actualizarFinal = (codigo: string) => programarPorTrabajo(codigo, () => copiarFinal(codigo));

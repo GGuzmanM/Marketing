@@ -5,6 +5,8 @@ import { Icono } from './Icono';
 const extensionDe = (nombre: string) => (nombre.includes('.') ? nombre.split('.').pop()!.toLowerCase() : '');
 const MAXIMO_MB = ADJUNTO_SOLICITANTE.maximoBytes / 1024 / 1024;
 
+const ES_IMAGEN = (a: File) => a.type.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(extensionDe(a.name));
+
 /** Reduce la imagen a un cuadro pequeño para mostrarla en la lista, sin cargar el original en la página. */
 async function miniatura(archivo: File, lado = 112) {
   try {
@@ -13,11 +15,15 @@ async function miniatura(archivo: File, lado = 112) {
     const lienzo = document.createElement('canvas');
     lienzo.width = lado;
     lienzo.height = lado;
+    const ctx = lienzo.getContext('2d')!;
+    // Fondo claro para que los PNG con transparencia no salgan en negro al exportar a JPEG
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, lado, lado);
     const ancho = imagen.width * escala;
     const alto = imagen.height * escala;
-    lienzo.getContext('2d')!.drawImage(imagen, (lado - ancho) / 2, (lado - alto) / 2, ancho, alto);
+    ctx.drawImage(imagen, (lado - ancho) / 2, (lado - alto) / 2, ancho, alto);
     imagen.close();
-    return lienzo.toDataURL('image/jpeg', 0.75);
+    return lienzo.toDataURL('image/jpeg', 0.78);
   } catch {
     return null;
   }
@@ -40,12 +46,22 @@ export function AdjuntosSolicitante({ archivos, alCambiar, titulo, ayuda, deshab
   const [encima, setEncima] = useState(false);
   const profundidad = useRef(0);
 
-  // Vista previa pequeña de cada imagen elegida (si el navegador no puede leerla, se muestra el ícono)
+  // Vista previa pequeña de cada imagen elegida; depura las que se quitan para no retener memoria
   const [vistas, setVistas] = useState(() => new Map<File, string>());
   useEffect(() => {
     let vigente = true;
+    const activos = new Set(archivos);
+    setVistas(prev => {
+      let cambio = false;
+      const siguiente = new Map<File, string>();
+      prev.forEach((url, f) => {
+        if (activos.has(f)) siguiente.set(f, url);
+        else cambio = true;
+      });
+      return cambio ? siguiente : prev;
+    });
     for (const a of archivos) {
-      if (vistas.has(a) || !a.type.startsWith('image/')) continue;
+      if (vistas.has(a) || !ES_IMAGEN(a)) continue;
       void miniatura(a).then(url => { if (vigente && url) setVistas(v => new Map(v).set(a, url)); });
     }
     return () => { vigente = false; };

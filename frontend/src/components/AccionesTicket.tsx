@@ -3,6 +3,7 @@ import { api, type Catalogos, type TicketDetalle } from '../services/api';
 import { PRIORIDADES } from '../services/formato';
 import { Campo } from './Campo';
 import { useAvisos } from './Avisos';
+import { useDialogo } from './Dialogo';
 
 type CampoAccion =
   | 'areaDestinoId' | 'asignadoPersonaId' | 'prioridad' | 'motivoUrgencia' | 'plazoAcordado' | 'confidencial'
@@ -59,7 +60,7 @@ export function AccionesTicket({ t, catalogos, alCambiar }: { t: TicketDetalle; 
           </button>
         ))}
       </div>
-      {abierta && (
+      {abierta && disponibles.includes(abierta) && (
         <FormularioAccion key={abierta} accion={abierta} t={t} catalogos={catalogos}
           alCerrar={() => setAbierta(null)} alTerminar={() => { setAbierta(null); alCambiar(); }} />
       )}
@@ -86,6 +87,7 @@ function FormularioAccion({ accion, t, catalogos, alCerrar, alTerminar }: {
   const [error, setError] = useState('');
   const [enviando, setEnviando] = useState(false);
   const avisar = useAvisos();
+  const { confirmar } = useDialogo();
   const cambiar = (campo: keyof typeof d) => (e: { target: { value: string } }) => setD({ ...d, [campo]: e.target.value });
   const tiene = (c: CampoAccion) => def.campos.includes(c);
   const areasMkt = catalogos?.areas.filter(a => a.es_marketing) ?? [];
@@ -93,6 +95,26 @@ function FormularioAccion({ accion, t, catalogos, alCerrar, alTerminar }: {
   const enviar = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
+    if (accion === 'aprobar' && !d.areaDestinoId) return setError('Indique qué área atenderá la solicitud.');
+    if (tiene('motivoUrgencia') && d.prioridad === 'urgente' && !d.motivoUrgencia.trim()) return setError('Indique por qué es urgente.');
+    if (tiene('codigoOriginal') && !/^TK-\d{4}-\d{5}$/i.test(d.codigoOriginal.trim())) {
+      return setError('Ingrese el código original con el formato TK-2026-00001.');
+    }
+    if (tiene('resultado') && !d.resultado) return setError('Indique el resultado de la validación.');
+    if (tiene('canal') && !d.canal) return setError('Indique por qué medio respondió el solicitante.');
+    const motivoObligatorio = def.motivo?.obligatorio || (accion === 'validar' && !!d.resultado && d.resultado !== 'conforme');
+    if (motivoObligatorio && d.motivo.trim().length < 3) return setError('Escriba el motivo o detalle (al menos 3 caracteres).');
+
+    if (['rechazar', 'cancelar', 'cerrar_sin_respuesta', 'duplicado'].includes(accion)) {
+      const ok = await confirmar({
+        titulo: `Confirmar: ${def.texto}`,
+        texto: `La solicitud ${t.codigo} quedará cerrada con esta acción.`,
+        aceptar: def.texto,
+        peligro: def.estilo === 'peligro',
+      });
+      if (!ok) return;
+    }
+
     setEnviando(true);
     const cuerpo: Record<string, unknown> = {};
     for (const c of def.campos) {

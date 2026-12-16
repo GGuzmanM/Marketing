@@ -1,10 +1,13 @@
 import * as Archivo from '../models/archivo.model.js';
 import { bd, conContexto, type Consulta } from '../config/db.js';
 import * as Ticket from '../models/ticket.model.js';
+import * as Catalogo from '../models/catalogo.model.js';
+import * as Evento from '../models/eventoSeguridad.model.js';
 import { resumenDeSolicitud } from '../models/trabajo.model.js';
 import { obtenerParametro } from '../models/parametro.model.js';
 import { ErrorApp, invalido, noEncontrado, prohibido } from '../utils/errores.js';
 import { huellaToken, nuevoToken } from '../utils/seguridad.js';
+import { hoyLima } from '../utils/validacion.js';
 
 type Estado = Ticket.EstadoTicket;
 
@@ -64,12 +67,13 @@ async function validarSolicitud(c: Consulta, s: DatosSolicitud, origen: 'formula
     throw invalido('Un pedido interno debe venir de Diseño gráfico o de Producción audiovisual.');
   }
   if (codigo === 'REC' && !s.sedeId) throw invalido('Recepción debe indicar la sede.');
+  if (s.sedeId && !(await Catalogo.sedeActiva(c, s.sedeId))) throw invalido('La sede indicada no existe o está inactiva.');
+  if (s.tipoPiezaId && !(await Catalogo.grupoTipoPieza(c, s.tipoPiezaId))) throw invalido('El tipo de pieza elegido no existe o está inactivo.');
+  if (s.solicitantePersonaId && !(await Catalogo.personaActiva(c, s.solicitantePersonaId))) throw invalido('La persona solicitante no existe o está inactiva.');
   if (s.prioridad === 'urgente' && !s.motivoUrgencia?.trim()) throw invalido('Indique por qué es urgente.');
-  if (s.fechaDeseada && s.fechaDeseada < hoy()) throw invalido('La fecha deseada no puede ser anterior a hoy.');
+  if (s.fechaDeseada && s.fechaDeseada < hoyLima()) throw invalido('La fecha deseada no puede ser anterior a hoy.');
   return codigo;
 }
-
-const hoy = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
 
 async function estadoInicial(c: Consulta): Promise<Estado> {
   return (await obtenerParametro(c, 'ticket.requiere_aprobacion', true)) ? 'por_aprobar' : 'nuevo';
@@ -272,7 +276,7 @@ export async function ejecutarAccion(u: UsuarioActual, codigo: string, accion: A
     }
     if (!permitido(u, t, accion, !!delegacion)) throw prohibido();
 
-    const { cambios, motivo } = await calcularCambios(c, t, accion, d);
+    const { cambios, motivo } = await calcularCambios(c, u, t, accion, d);
     const nota = porDelegacion && ['aprobar', 'rechazar', 'cancelar'].includes(accion)
       ? [motivo, `(por delegación de ${delegacion!.titular})`].filter(Boolean).join(' ')
       : motivo;
@@ -300,7 +304,7 @@ export async function ejecutarAccion(u: UsuarioActual, codigo: string, accion: A
   });
 }
 
-async function calcularCambios(c: Consulta, t: Ticket.TicketDetalle, accion: Accion, d: DatosAccion):
+async function calcularCambios(c: Consulta, u: UsuarioActual, t: Ticket.TicketDetalle, accion: Accion, d: DatosAccion):
   Promise<{ cambios: Ticket.CambiosTicket; motivo: string | null }> {
   switch (accion) {
     case 'aprobar': {
@@ -322,8 +326,8 @@ async function calcularCambios(c: Consulta, t: Ticket.TicketDetalle, accion: Acc
       return { cambios: { estado }, motivo: texto(d.motivo) ?? 'Se recibió la información' };
     }
     case 'duplicado': {
-      const original = d.codigoOriginal ? await Ticket.buscarPorCodigo(c, d.codigoOriginal) : null;
-      if (!original) throw invalido('Indique el código de la solicitud original.');
+      const original = d.codigoOriginal ? await Ticket.buscarPorCodigo(c, d.codigoOriginal, true) : null;
+      if (!original || !puedeVer(u, original)) throw invalido('Indique el código de la solicitud original.');
       if (original.id === t.id) throw invalido('Una solicitud no puede ser duplicado de sí misma.');
       if (original.estado === 'duplicado') throw invalido(`${original.codigo} también está marcada como duplicada. Indique la solicitud original.`);
       return {
@@ -383,6 +387,7 @@ export async function validarPublico(
   return bd().transaccion(async c => {
     const t = await Ticket.consultaPublica(c, codigo, true);
     if (!t || !t.clave_validacion_hash || t.clave_validacion_hash !== huellaToken(clave)) {
+      void Evento.registrar(bd(), { tipo: 'acceso_denegado', ip, detalle: { motivo: 'clave_invalida', accion: 'validar', codigo } }).catch(() => {});
       throw new ErrorApp(403, 'El enlace de validación no es correcto. Pida a Marketing que registre su respuesta.', 'clave');
     }
     if (t.estado !== 'por_validar') throw new ErrorApp(409, 'Esta solicitud no está esperando su validación.', 'estado');
@@ -408,6 +413,7 @@ export async function responderPublico(codigo: string, clave: string, respuesta:
   return bd().transaccion(async c => {
     const t = await Ticket.consultaPublica(c, codigo, true);
     if (!t || !t.clave_validacion_hash || t.clave_validacion_hash !== huellaToken(clave)) {
+      void Evento.registrar(bd(), { tipo: 'acceso_denegado', ip, detalle: { motivo: 'clave_invalida', accion: 'responder', codigo } }).catch(() => {});
       throw new ErrorApp(403, 'El enlace personal no es correcto. Responda a Marketing por el medio habitual.', 'clave');
     }
     if (t.estado !== 'requiere_info') throw new ErrorApp(409, 'Esta solicitud no está esperando información.', 'estado');

@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { api, ErrorApi, type Catalogos } from '../services/api';
-import { verFechaHora } from '../services/formato';
-import { Avatar, Campo, Esqueleto } from '../components/Campo';
+import { api, esAborto, ErrorApi, type Catalogos } from '../services/api';
+import { copiarTexto, verFechaHora } from '../services/formato';
+import { Avatar, Campo, Esqueleto, Vacio } from '../components/Campo';
 import { Icono } from '../components/Icono';
 import { Cabecera, Resumen, contar } from '../components/Cabecera';
+import { useAvisos } from '../components/Avisos';
 
 export interface Rol { codigo: string; nombre: string; descripcion: string | null; permisos: string[] }
 interface PersonaFila {
@@ -17,23 +18,41 @@ interface PersonaFila {
 export function Usuarios() {
   const navegar = useNavigate();
   const [params, setParams] = useSearchParams();
-  const [texto, setTexto] = useState(params.get('q') ?? '');
+  const buscado = params.get('q') ?? '';
+  const [texto, setTexto] = useState(buscado);
   const [datos, setDatos] = useState<{ personas: PersonaFila[]; roles: Rol[] } | null>(null);
   const [error, setError] = useState('');
   const [creando, setCreando] = useState(false);
   const inactivos = params.get('inactivos') === '1';
   const [recarga, setRecarga] = useState(0);
 
+  useEffect(() => { setTexto(buscado); }, [buscado]);
+
+  // Búsqueda en vivo con debounce (igual que Solicitudes y Trabajos)
   useEffect(() => {
+    const t = setTimeout(() => {
+      if (buscado !== texto.trim()) {
+        setParams(p => { if (texto.trim()) p.set('q', texto.trim()); else p.delete('q'); return p; }, { replace: true });
+      }
+    }, 300);
+    return () => clearTimeout(t);
+  }, [texto]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    setError('');
+    const ctrl = new AbortController();
     const q = new URLSearchParams();
-    if (params.get('q')) q.set('texto', params.get('q')!);
+    if (buscado) q.set('texto', buscado);
     if (inactivos) q.set('inactivos', '1');
-    api.get<typeof datos>(`/usuarios?${q}`).then(setDatos).catch(e => setError(e.message));
-  }, [params, recarga]); // eslint-disable-line react-hooks/exhaustive-deps
+    api.get<typeof datos>(`/usuarios?${q}`, ctrl.signal)
+      .then(setDatos)
+      .catch(e => { if (!esAborto(e)) setError(e.message); });
+    return () => ctrl.abort();
+  }, [buscado, inactivos, recarga]);
 
   const buscar = (e: FormEvent) => {
     e.preventDefault();
-    setParams(p => { if (texto.trim()) p.set('q', texto.trim()); else p.delete('q'); return p; });
+    setParams(p => { if (texto.trim()) p.set('q', texto.trim()); else p.delete('q'); return p; }, { replace: true });
   };
   const nombreRol = (c: string) => datos?.roles.find(r => r.codigo === c)?.nombre ?? c;
   const conCuenta = (datos?.personas ?? []).filter(p => p.usuario).length;
@@ -73,7 +92,13 @@ export function Usuarios() {
           claveTemporal > 0 && `${claveTemporal} con clave temporal`,
         ]} />
       )}
-      {datos && (
+      {datos && (datos.personas.length === 0 ? (
+        <div className="tarjeta">
+          <Vacio personaje={buscado ? 'ramiro' : 'rex'} titulo="No se encontraron personas" icono={<Icono nombre="usuarios" tamano={38} />}>
+            {buscado ? 'Pruebe con otro nombre, usuario o correo.' : 'No hay personas activas registradas.'}
+          </Vacio>
+        </div>
+      ) : (
         <div className="tabla-envoltura">
           <table className="tabla">
             <thead><tr><th>Persona</th><th>Área</th><th>Usuario</th><th>Roles</th><th>Último ingreso</th><th>Estado</th></tr></thead>
@@ -102,7 +127,7 @@ export function Usuarios() {
             </tbody>
           </table>
         </div>
-      )}
+      ))}
     </div>
   );
 }
@@ -117,26 +142,38 @@ function NuevaPersona({ roles, alCrear }: { roles: Rol[]; alCrear: () => void })
   const [rolesElegidos, setRolesElegidos] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [errores, setErrores] = useState<Record<string, string>>({});
+  const [enviando, setEnviando] = useState(false);
   const [creada, setCreada] = useState<{ personaId: number; contrasenaTemporal?: string } | null>(null);
 
-  useEffect(() => { api.get<Catalogos>('/catalogos').then(setCatalogos).catch(() => null); }, []);
+  useEffect(() => { api.getCacheado<Catalogos>('/catalogos').then(setCatalogos).catch(() => null); }, []);
   const cambiar = (c: keyof typeof VACIO) => (e: { target: { value: string } }) => setD({ ...d, [c]: e.target.value });
 
   const enviar = async (e: FormEvent) => {
     e.preventDefault();
+    if (enviando) return;
     setError('');
+    const locales: Record<string, string> = {};
+    if (d.nombres.trim().length < 2) locales.nombres = 'Escriba los nombres (mínimo 2 caracteres).';
+    if (conCuenta) {
+      if (!/^[a-z0-9._-]{3,40}$/.test(d.usuario.trim())) locales.usuario = 'El usuario debe tener de 3 a 40 letras, números, punto, guion o guion bajo.';
+      if (!rolesElegidos.length) locales.roles = 'Asigne al menos un rol a la cuenta.';
+    }
+    if (Object.keys(locales).length) { setErrores(locales); return; }
     setErrores({});
+    setEnviando(true);
     try {
       const { usuario, ...persona } = d;
       setCreada(await api.post('/usuarios', {
         ...persona, esExterno: false,
-        cuenta: conCuenta ? { usuario, roles: rolesElegidos } : undefined,
+        cuenta: conCuenta ? { usuario: usuario.trim(), roles: rolesElegidos } : undefined,
       }));
       alCrear();
     } catch (err) {
       const ea = err as ErrorApi;
       if (ea.campos) setErrores(Object.fromEntries(ea.campos.map(c => [c.campo, c.mensaje])));
       setError(ea.message);
+    } finally {
+      setEnviando(false);
     }
   };
 
@@ -156,9 +193,10 @@ function NuevaPersona({ roles, alCrear }: { roles: Rol[]; alCrear: () => void })
       <fieldset>
         <legend>Datos de la persona</legend>
         <div className="fila">
-          <Campo etiqueta="Nombres" obligatorio error={errores.nombres}><input value={d.nombres} onChange={cambiar('nombres')} /></Campo>
-          <Campo etiqueta="Apellidos" error={errores.apellidos}><input value={d.apellidos} onChange={cambiar('apellidos')} /></Campo>
-          <Campo etiqueta="Correo" error={errores.correo}><input type="email" value={d.correo} onChange={cambiar('correo')} /></Campo>
+          <Campo etiqueta="Nombres" obligatorio error={errores.nombres}><input value={d.nombres} onChange={cambiar('nombres')} maxLength={80} /></Campo>
+          <Campo etiqueta="Apellidos" error={errores.apellidos}><input value={d.apellidos} onChange={cambiar('apellidos')} maxLength={80} /></Campo>
+          <Campo etiqueta="Correo" error={errores.correo}><input type="email" value={d.correo} onChange={cambiar('correo')} maxLength={120} /></Campo>
+          <Campo etiqueta="Teléfono" error={errores.telefono}><input value={d.telefono} onChange={cambiar('telefono')} maxLength={30} /></Campo>
         </div>
         <div className="fila">
           <Campo etiqueta="Área">
@@ -173,7 +211,7 @@ function NuevaPersona({ roles, alCrear }: { roles: Rol[]; alCrear: () => void })
               {catalogos?.sedes.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
             </select>
           </Campo>
-          <Campo etiqueta="Cargo"><input value={d.cargo} onChange={cambiar('cargo')} /></Campo>
+          <Campo etiqueta="Cargo"><input value={d.cargo} onChange={cambiar('cargo')} maxLength={80} /></Campo>
         </div>
       </fieldset>
       <fieldset>
@@ -185,13 +223,14 @@ function NuevaPersona({ roles, alCrear }: { roles: Rol[]; alCrear: () => void })
         {conCuenta && (
           <>
             <Campo etiqueta="Usuario" obligatorio ayuda="Ejemplo: nombre.apellido" error={errores['cuenta.usuario'] ?? errores.usuario}>
-              <input value={d.usuario} onChange={e => setD({ ...d, usuario: e.target.value.toLowerCase() })} />
+              <input value={d.usuario} onChange={e => setD({ ...d, usuario: e.target.value.toLowerCase() })} maxLength={40} />
             </Campo>
             <ElegirRoles roles={roles} elegidos={rolesElegidos} alCambiar={setRolesElegidos} />
+            {(errores.roles || errores['cuenta.roles']) && <span className="campo-mensaje" role="alert">{errores.roles ?? errores['cuenta.roles']}</span>}
           </>
         )}
       </fieldset>
-      <div className="acciones"><button className="boton">Registrar</button></div>
+      <div className="acciones"><button className="boton" disabled={enviando}>{enviando ? 'Registrando…' : 'Registrar'}</button></div>
     </form>
   );
 }
@@ -212,13 +251,28 @@ export function ElegirRoles({ roles, elegidos, alCambiar }: { roles: Rol[]; eleg
 
 /** La contraseña temporal se muestra una sola vez: no se guarda en ningún lado. */
 export function SecretoUnaVez({ valor }: { valor: string }) {
+  const avisar = useAvisos();
+  const [copiado, setCopiado] = useState(false);
+  const copiar = async () => {
+    if (await copiarTexto(valor)) {
+      setCopiado(true);
+      avisar('Contraseña temporal copiada.');
+    } else {
+      avisar('No se pudo copiar. Seleccione la clave y cópiela manualmente.', 'error');
+    }
+  };
   return (
     <div className="aviso aviso-alerta">
       <p style={{ margin: '0 0 .5rem' }}>
         <strong>Contraseña temporal.</strong> Entréguela a la persona por un medio separado (no por el mismo correo que el usuario).
         No volverá a mostrarse; el sistema le pedirá cambiarla al primer ingreso.
       </p>
-      <div className="secreto">{valor}</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '.5rem', flexWrap: 'wrap' }}>
+        <div className="secreto" style={{ flex: 1 }}>{valor}</div>
+        <button type="button" className="boton boton-chico boton-secundario" onClick={copiar}>
+          <Icono nombre={copiado ? 'check' : 'copiar'} tamano={15} />{copiado ? 'Copiada' : 'Copiar'}
+        </button>
+      </div>
     </div>
   );
 }

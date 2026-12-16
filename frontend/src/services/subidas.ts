@@ -5,26 +5,44 @@ export interface ArchivoSubido extends ArchivoVista {
   duplicadoDe: { nombre: string; trabajo: string | null; ticket: string | null } | null;
 }
 
-const esperar = (ms: number) => new Promise(r => setTimeout(r, ms));
+const esperar = (ms: number, senal: AbortSignal) => new Promise<void>((resolver, rechazar) => {
+  if (senal.aborted) return rechazar(new DOMException('Subida cancelada', 'AbortError'));
+  const t = setTimeout(() => {
+    senal.removeEventListener('abort', cancelar);
+    resolver();
+  }, ms);
+  const cancelar = () => {
+    clearTimeout(t);
+    rechazar(new DOMException('Subida cancelada', 'AbortError'));
+  };
+  senal.addEventListener('abort', cancelar, { once: true });
+});
+
 const INTENTOS = 5;
+const MAX_DESFASES = 4;
 
 /** Envía una parte y va contando lo que sale, para que la barra avance de verdad. */
 function enviarParte(uuid: string, desde: number, parte: Blob, alAvanzar: (enviado: number) => void, senal: AbortSignal) {
   return new Promise<{ recibido: number; desfase: boolean }>((resolver, rechazar) => {
+    if (senal.aborted) return rechazar(new DOMException('Subida cancelada', 'AbortError'));
     const x = new XMLHttpRequest();
+    const alAbortar = () => x.abort();
+    const limpiar = () => senal.removeEventListener('abort', alAbortar);
+
     x.open('PUT', `/api/archivos/subidas/${uuid}?desde=${desde}`);
     x.setRequestHeader('Content-Type', 'application/octet-stream');
     x.upload.onprogress = e => alAvanzar(desde + e.loaded);
     x.onload = () => {
+      limpiar();
       let datos: { recibido?: number; mensaje?: string; error?: string } = {};
       try { datos = JSON.parse(x.responseText); } catch { /* respuesta sin cuerpo */ }
       if (x.status === 200) return resolver({ recibido: datos.recibido ?? desde + parte.size, desfase: false });
       if (x.status === 409 && datos.error === 'desfase') return resolver({ recibido: datos.recibido ?? 0, desfase: true });
       rechazar(new ErrorApi(x.status, datos.mensaje ?? 'No se pudo subir el archivo.', datos.error));
     };
-    x.onerror = () => rechazar(new ErrorApi(0, 'Se cortó la conexión.'));
-    x.onabort = () => rechazar(new DOMException('Subida cancelada', 'AbortError'));
-    senal.addEventListener('abort', () => x.abort(), { once: true });
+    x.onerror = () => { limpiar(); rechazar(new ErrorApi(0, 'Se cortó la conexión.')); };
+    x.onabort = () => { limpiar(); rechazar(new DOMException('Subida cancelada', 'AbortError')); };
+    senal.addEventListener('abort', alAbortar, { once: true });
     x.send(parte);
   });
 }
@@ -40,27 +58,37 @@ export async function subirArchivo(
   archivo: File, destino: DestinoArchivo,
   o: { alAvanzar: (enviado: number) => void; alReintentar?: (intento: number) => void; senal: AbortSignal },
 ): Promise<ArchivoSubido> {
-  const inicio = await api.post<{ uuid: string; tamanoParte: number }>('/archivos/subidas', { nombre: archivo.name, tamano: archivo.size, destino });
+  const inicio = await api.post<{ uuid: string; tamanoParte: number }>(
+    '/archivos/subidas', { nombre: archivo.name, tamano: archivo.size, destino }, o.senal,
+  );
   let enviado = 0;
   let fallos = 0;
+  let desfasesSeguidos = 0;
   try {
     while (enviado < archivo.size) {
       if (o.senal.aborted) throw new DOMException('Subida cancelada', 'AbortError');
       try {
         const r = await enviarParte(inicio.uuid, enviado, archivo.slice(enviado, enviado + inicio.tamanoParte), o.alAvanzar, o.senal);
+        if (r.desfase) {
+          if (++desfasesSeguidos > MAX_DESFASES) {
+            throw new ErrorApi(409, 'La subida perdió sincronización repetidamente. Intente subir el archivo de nuevo.');
+          }
+        } else {
+          desfasesSeguidos = 0;
+        }
         enviado = r.recibido;
         o.alAvanzar(enviado);
         fallos = 0;
       } catch (e) {
-        if (!pasajero(e) || ++fallos >= INTENTOS) throw e;
+        if ((e as Error).name === 'AbortError' || !pasajero(e) || ++fallos >= INTENTOS) throw e;
         o.alReintentar?.(fallos);
-        await esperar(1500 * fallos);
+        await esperar(1500 * fallos, o.senal);
         // Lo que llegó antes del corte se conserva: se continúa desde ahí
-        enviado = await api.get<{ recibido: number }>(`/archivos/subidas/${inicio.uuid}`).then(r => r.recibido, () => enviado);
+        enviado = await api.get<{ recibido: number }>(`/archivos/subidas/${inicio.uuid}`, o.senal).then(r => r.recibido, () => enviado);
         o.alAvanzar(enviado);
       }
     }
-    return await api.post<ArchivoSubido>(`/archivos/subidas/${inicio.uuid}/terminar`);
+    return await api.post<ArchivoSubido>(`/archivos/subidas/${inicio.uuid}/terminar`, {}, o.senal);
   } catch (e) {
     // Si no se va a continuar, no se deja la parte ocupando espacio en la NAS
     if (!(e instanceof ErrorApi && e.codigo === 'terminada')) api.borrar(`/archivos/subidas/${inicio.uuid}`).catch(() => {});
@@ -72,11 +100,12 @@ export type ClaseArchivo = 'imagen' | 'video' | 'audio' | 'pdf' | 'texto' | 'otr
 
 /** Qué se puede abrir dentro del sistema (igual que en el servidor). */
 export function claseDe(extension: string): ClaseArchivo {
-  if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'bmp'].includes(extension)) return 'imagen';
-  if (['mp4', 'm4v', 'webm', 'mov'].includes(extension)) return 'video';
-  if (['mp3', 'wav', 'm4a', 'ogg', 'opus', 'aac'].includes(extension)) return 'audio';
-  if (extension === 'pdf') return 'pdf';
-  if (extension === 'txt') return 'texto';
+  const ext = extension.toLowerCase();
+  if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'bmp'].includes(ext)) return 'imagen';
+  if (['mp4', 'm4v', 'webm', 'mov'].includes(ext)) return 'video';
+  if (['mp3', 'wav', 'm4a', 'ogg', 'opus', 'aac'].includes(ext)) return 'audio';
+  if (ext === 'pdf') return 'pdf';
+  if (ext === 'txt') return 'texto';
   return 'otro';
 }
 

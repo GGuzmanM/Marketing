@@ -1,7 +1,7 @@
 import { networkInterfaces } from 'node:os';
 import type { Request } from 'express';
 import { env } from '../config/env.js';
-import { crearLista, ipPermitida } from '../middlewares/redInterna.js';
+import { ipPermitida, listaRedInterna } from '../middlewares/redInterna.js';
 
 const SOLO_ESTA_PC = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
@@ -11,8 +11,7 @@ export function ipDeRed(): string | null {
     .flatMap(lista => lista ?? [])
     .filter(i => i.family === 'IPv4' && !i.internal && !i.address.startsWith('169.254.'))
     .map(i => i.address);
-  const red = crearLista(env.redInterna);
-  return ips.find(ip => red && ipPermitida(red, ip)) ?? ips[0] ?? null;
+  return ips.find(ip => listaRedInterna && ipPermitida(listaRedInterna, ip)) ?? ips[0] ?? null;
 }
 
 /**

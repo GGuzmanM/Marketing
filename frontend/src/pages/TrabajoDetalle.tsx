@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { api, mensajeDe, type Catalogos, type OpcionesTrabajo, type TrabajoDetalle as Trabajo } from '../services/api';
+import { api, esAborto, mensajeDe, type Catalogos, type OpcionesTrabajo, type TrabajoDetalle as Trabajo } from '../services/api';
 import { ESTADOS_TRABAJO, verFecha, verFechaHora } from '../services/formato';
 import { Campo, Equipo, Esqueleto, EstadoEtiqueta } from '../components/Campo';
 import { Icono } from '../components/Icono';
 import { useAvisos } from '../components/Avisos';
 import { useDialogo } from '../components/Dialogo';
+import { useSesion } from '../services/sesion';
 import { PanelEtapa, Decision } from '../components/trabajo/PanelEtapa';
 import { PanelRevision } from '../components/trabajo/PanelRevision';
 import { DatosTrabajo } from '../components/trabajo/DatosTrabajo';
@@ -17,47 +18,92 @@ const CERRADOS = ['aprobado', 'publicado', 'entregado', 'descartado'];
 export function TrabajoDetalle() {
   const { codigo } = useParams();
   const avisar = useAvisos();
-  const { pedirTexto } = useDialogo();
+  const { refrescarResumen } = useSesion();
+  const { confirmar, pedirTexto } = useDialogo();
   const [t, setT] = useState<Trabajo | null>(null);
   const [catalogos, setCatalogos] = useState<Catalogos | null>(null);
   const [opciones, setOpciones] = useState<OpcionesTrabajo | null>(null);
   const [elegida, setElegida] = useState<number | null>(null);
   const [descartando, setDescartando] = useState(false);
+  const [ocupadoAccion, setOcupadoAccion] = useState(false);
   const [error, setError] = useState('');
+  const borradorSucioRef = useRef(false);
+  const ctrlRef = useRef<AbortController | null>(null);
 
-  const cargar = useCallback(() => {
-    api.get<Trabajo>(`/trabajos/${codigo}`).then(d => { setT(d); setElegida(null); }).catch(e => setError(e.message));
+  const cargar = useCallback((reiniciarEtapa = false) => {
+    ctrlRef.current?.abort();
+    const ctrl = new AbortController();
+    ctrlRef.current = ctrl;
+    setError('');
+    api.get<Trabajo>(`/trabajos/${codigo}`, ctrl.signal)
+      .then(d => {
+        if (ctrl.signal.aborted) return;
+        setT(d);
+        if (reiniciarEtapa) setElegida(null);
+      })
+      .catch(e => { if (!esAborto(e)) setError(e.message); });
   }, [codigo]);
 
-  useEffect(() => { setT(null); setError(''); cargar(); }, [cargar]);
   useEffect(() => {
-    api.get<Catalogos>('/catalogos').then(setCatalogos).catch(() => setCatalogos(null));
-    api.get<OpcionesTrabajo>('/trabajos/opciones').then(setOpciones).catch(() => setOpciones(null));
+    setT(null);
+    setElegida(null);
+    setDescartando(false);
+    setError('');
+    borradorSucioRef.current = false;
+    cargar(true);
+    return () => { ctrlRef.current?.abort(); };
+  }, [cargar]);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    api.getCacheado<Catalogos>('/catalogos', 120_000, ctrl.signal).then(setCatalogos).catch(() => {});
+    api.getCacheado<OpcionesTrabajo>('/trabajos/opciones', 120_000, ctrl.signal).then(setOpciones).catch(() => {});
+    return () => ctrl.abort();
   }, []);
+
+  const elegirEtapa = async (id: number) => {
+    if (id === (elegida ?? t?.etapa_actual_id)) return;
+    if (borradorSucioRef.current) {
+      const salir = await confirmar({
+        titulo: 'Hay cambios sin guardar en el borrador',
+        texto: 'Si cambia de etapa ahora, se perderán los cambios que no haya guardado.',
+        aceptar: 'Cambiar sin guardar',
+        peligro: true,
+      });
+      if (!salir) return;
+      borradorSucioRef.current = false;
+    }
+    setElegida(id);
+  };
 
   const volver = <Link to="/trabajos" className="volver"><Icono nombre="atras" tamano={16} />Trabajos</Link>;
   if (error) return <div className="pagina">{volver}<p className="aviso aviso-error">{error}</p></div>;
   if (!t) return <div className="pagina">{volver}<div className="tarjeta"><Esqueleto lineas={7} /></div></div>;
 
   const cerrado = CERRADOS.includes(t.estado);
-  const etapa = t.etapas.find(e => e.id === (elegida ?? t.etapa_actual_id)) ?? t.etapas[0];
+  const etapa = t.etapas.find(e => e.id === (elegida ?? t.etapa_actual_id)) ?? t.etapas[0] ?? null;
   // La última observación o rechazo explica por qué se está corrigiendo
   const correccion = t.estado === 'por_corregir'
     ? t.etapas.flatMap(e => e.versiones.flatMap(v => v.decisiones)).filter(d => d.decision !== 'aprobado').sort((a, b) => b.id - a.id)[0]
     : null;
 
   const ejecutar = async (accion: string, cuerpo: object, hecho: string) => {
+    if (ocupadoAccion) return;
+    setOcupadoAccion(true);
     try {
       await api.post(`/trabajos/${t.codigo}/acciones/${accion}`, cuerpo);
       avisar(hecho);
-      cargar();
+      void refrescarResumen();
+      cargar(true);
     } catch (err) {
       avisar(mensajeDe(err), 'error');
+    } finally {
+      setOcupadoAccion(false);
     }
   };
   const pausar = async () => {
     const motivo = await pedirTexto({ titulo: 'Poner en pausa', texto: 'El trabajo queda detenido hasta que alguien lo reanude.', aceptar: 'Pausar', campo: { etiqueta: 'Motivo (opcional)' } });
-    if (motivo !== null) ejecutar('pausar', { motivo }, 'Trabajo en pausa.');
+    if (motivo !== null) void ejecutar('pausar', { motivo }, 'Trabajo en pausa.');
   };
 
   return (
@@ -96,9 +142,9 @@ export function TrabajoDetalle() {
             const hecha = e.estado === 'aprobada';
             const actual = !cerrado && e.id === t.etapa_actual_id && t.estado !== 'pendiente';
             return (
-              <li key={e.id} className={`paso ${hecha ? 'paso-hecho' : actual ? 'paso-actual' : ''} ${e.estado === 'omitida' ? 'paso-omitido' : ''} ${e.id === etapa.id ? 'paso-elegido' : ''}`}
+              <li key={e.id} className={`paso ${hecha ? 'paso-hecho' : actual ? 'paso-actual' : ''} ${e.estado === 'omitida' ? 'paso-omitido' : ''} ${etapa && e.id === etapa.id ? 'paso-elegido' : ''}`}
                 aria-current={actual ? 'step' : undefined}>
-                <button type="button" onClick={() => setElegida(e.id)} title={`Ver ${e.nombre}`}>{e.nombre}</button>
+                <button type="button" onClick={() => void elegirEtapa(e.id)} title={`Ver ${e.nombre}`}>{e.nombre}</button>
               </li>
             );
           })}
@@ -115,23 +161,30 @@ export function TrabajoDetalle() {
                 <h2 style={{ margin: 0 }}>{t.estado === 'pendiente' ? 'Listo para empezar' : 'Acciones'}</h2>
                 <div className="botonera">
                   {t.acciones.includes('iniciar') && (
-                    <button type="button" className="boton boton-chico" onClick={() => ejecutar('iniciar', {}, 'Trabajo iniciado.')}>
-                      <Icono nombre="produccion" tamano={16} />Iniciar trabajo
+                    <button type="button" className="boton boton-chico" disabled={ocupadoAccion} onClick={() => void ejecutar('iniciar', {}, 'Trabajo iniciado.')}>
+                      <Icono nombre="produccion" tamano={16} />{ocupadoAccion ? 'Iniciando…' : 'Iniciar trabajo'}
                     </button>
                   )}
                   {t.acciones.includes('reanudar') && (
-                    <button type="button" className="boton boton-chico" onClick={() => ejecutar('reanudar', {}, 'Trabajo reanudado.')}>Reanudar</button>
+                    <button type="button" className="boton boton-chico" disabled={ocupadoAccion} onClick={() => void ejecutar('reanudar', {}, 'Trabajo reanudado.')}>
+                      {ocupadoAccion ? 'Reanudando…' : 'Reanudar'}
+                    </button>
                   )}
                   {t.acciones.includes('pausar') && (
-                    <button type="button" className="boton boton-chico boton-secundario" onClick={pausar}><Icono nombre="pausa" tamano={16} />Pausar</button>
+                    <button type="button" className="boton boton-chico boton-secundario" disabled={ocupadoAccion} onClick={() => void pausar()}>
+                      <Icono nombre="pausa" tamano={16} />Pausar
+                    </button>
                   )}
                   {t.acciones.includes('descartar') && (
-                    <button type="button" className="boton boton-chico boton-secundario" aria-pressed={descartando} onClick={() => setDescartando(!descartando)}>Descartar</button>
+                    <button type="button" className="boton boton-chico boton-secundario" disabled={ocupadoAccion} aria-pressed={descartando} onClick={() => setDescartando(!descartando)}>
+                      Descartar
+                    </button>
                   )}
                 </div>
               </div>
               {descartando && (
-                <FormularioDescarte t={t} opciones={opciones} alCerrar={() => setDescartando(false)} alTerminar={() => { setDescartando(false); cargar(); }} />
+                <FormularioDescarte t={t} opciones={opciones} alCerrar={() => setDescartando(false)}
+                  alTerminar={() => { setDescartando(false); void refrescarResumen(); cargar(true); }} />
               )}
             </section>
           )}
@@ -139,19 +192,26 @@ export function TrabajoDetalle() {
           {correccion && (
             <section className="tarjeta" style={{ borderColor: 'var(--ambar)' }}>
               <h2><Icono nombre="alerta" />Hay que corregir</h2>
-              <Decision d={correccion} />
+              <Decision d={correccion} puedeDescargar={t.permisos.descargar} />
             </section>
           )}
 
-          {t.revision && <PanelRevision key={t.revision.versionId + '-' + t.revision.nivel.id} t={t} opciones={opciones} alCambiar={cargar} />}
+          {t.revision && (
+            <PanelRevision key={t.revision.versionId + '-' + t.revision.nivel.id} t={t} opciones={opciones}
+              alCambiar={() => { void refrescarResumen(); cargar(true); }} />
+          )}
 
-          <PanelEtapa key={etapa.id} t={t} etapa={etapa} opciones={opciones} catalogos={catalogos} alCambiar={cargar} />
+          {etapa && (
+            <PanelEtapa key={etapa.id} t={t} etapa={etapa} opciones={opciones} catalogos={catalogos}
+              alCambiarSucio={s => { borradorSucioRef.current = s; }}
+              alCambiar={() => { void refrescarResumen(); cargar(false); }} />
+          )}
 
-          <Comentarios t={t} alCambiar={cargar} />
+          <Comentarios t={t} alCambiar={() => cargar(false)} />
         </div>
 
         <div className="pila">
-          <DatosTrabajo t={t} opciones={opciones} catalogos={catalogos} alCambiar={cargar} />
+          <DatosTrabajo t={t} opciones={opciones} catalogos={catalogos} alCambiar={() => cargar(false)} />
 
           {t.publicaciones.length > 0 && (
             <section className="tarjeta">
@@ -199,6 +259,7 @@ function FormularioDescarte({ t, opciones, alCerrar, alTerminar }: {
 
   const enviar = async (e: FormEvent) => {
     e.preventDefault();
+    if (!motivoId && motivo.trim().length < 3) return setError('Indique por qué se descarta el trabajo (al menos 3 caracteres).');
     setError('');
     setEnviando(true);
     try {
@@ -216,7 +277,7 @@ function FormularioDescarte({ t, opciones, alCerrar, alTerminar }: {
     <form className="formulario-accion entrar" onSubmit={enviar}>
       <strong>Descartar el trabajo</strong>
       <p className="tenue" style={{ margin: 0 }}>No se borra nada: queda registrado con su motivo, y las versiones hechas se conservan.</p>
-      {error && <p className="aviso aviso-error">{error}</p>}
+      {error && <p className="aviso aviso-error" role="alert">{error}</p>}
       <div className="fila">
         <Campo etiqueta="Motivo">
           <select value={motivoId} onChange={e => setMotivoId(e.target.value)}>

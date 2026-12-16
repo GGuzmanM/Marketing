@@ -23,34 +23,48 @@ export interface Perfil {
   permisos: string[];
 }
 
-export async function buscarPorUsuario(c: Consulta, usuario: string): Promise<UsuarioAcceso | null> {
+export async function buscarPorUsuario(c: Consulta, usuario: string, bloquear = false): Promise<UsuarioAcceso | null> {
   const { rows } = await c.query<UsuarioAcceso>(
     `select u.id, u.persona_id, u.usuario, u.hash_contrasena, u.debe_cambiar_contrasena,
             u.intentos_fallidos, u.bloqueado_hasta, (u.activo and p.activo) as activo
        from seg.usuario u join seg.persona p on p.id = u.persona_id
-      where lower(u.usuario) = lower($1)`,
+      where lower(u.usuario) = lower($1)
+      ${bloquear ? 'for update of u' : ''}`,
     [usuario],
   );
   return rows[0] ?? null;
 }
 
-export async function buscarPorId(c: Consulta, id: number): Promise<UsuarioAcceso | null> {
+export async function buscarPorId(c: Consulta, id: number, bloquear = false): Promise<UsuarioAcceso | null> {
   const { rows } = await c.query<UsuarioAcceso>(
     `select id, persona_id, usuario, hash_contrasena, debe_cambiar_contrasena, intentos_fallidos, bloqueado_hasta, activo
-       from seg.usuario where id = $1`,
+       from seg.usuario where id = $1 ${bloquear ? 'for update' : ''}`,
     [id],
   );
   return rows[0] ?? null;
 }
 
-export async function registrarFallo(c: Consulta, id: number, bloquearMinutos: number | null) {
-  await c.query(
+/**
+ * Registra un intento fallido de forma atómica. Si un bloqueo anterior ya venció,
+ * reinicia el contador en 1 (evita re-bloquear al primer error y desbordar smallint).
+ */
+export async function registrarFallo(c: Consulta, id: number, maxIntentos: number, minutosBloqueo: number) {
+  const { rows } = await c.query<{ intentos_fallidos: number; bloqueado: boolean }>(
     `update seg.usuario
-        set intentos_fallidos = intentos_fallidos + 1,
-            bloqueado_hasta = case when $2::int is null then bloqueado_hasta else now() + make_interval(mins => $2::int) end
-      where id = $1`,
-    [id, bloquearMinutos],
+        set intentos_fallidos = case
+              when bloqueado_hasta is not null and bloqueado_hasta <= now() then 1
+              else least(intentos_fallidos + 1, 32000)::smallint
+            end,
+            bloqueado_hasta = case
+              when (case when bloqueado_hasta is not null and bloqueado_hasta <= now() then 1 else intentos_fallidos + 1 end) >= $2
+                then now() + make_interval(mins => $3::int)
+              else null
+            end
+      where id = $1
+     returning intentos_fallidos, (bloqueado_hasta is not null and bloqueado_hasta > now()) as bloqueado`,
+    [id, maxIntentos, minutosBloqueo],
   );
+  return rows[0] ?? { intentos_fallidos: 1, bloqueado: false };
 }
 
 export async function registrarIngreso(c: Consulta, id: number) {
@@ -104,7 +118,7 @@ export async function crear(
     [persona.rows[0].id, datos.usuario, datos.hash],
   );
   const id = usuario.rows[0].id;
-  for (const rol of datos.roles) {
+  for (const rol of [...new Set(datos.roles)]) {
     const r = await c.query(
       `insert into seg.usuario_rol (usuario_id, rol_id, motivo)
        select $1, id, $3 from seg.rol where codigo = $2 and activo returning id`,

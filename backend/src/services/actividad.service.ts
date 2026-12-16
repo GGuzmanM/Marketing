@@ -137,9 +137,9 @@ async function preparar(c: Consulta, u: Usuario, d: Entrada, anterior: A.Activid
     if (d.fecha > hoy()) throw invalido('Una actividad realizada no puede tener fecha futura. Si está planificada, déjela como programada.');
   }
 
-  // Dónde
-  if (d.sedeId && !(await A.sedeActiva(c, d.sedeId))) throw invalido('La sede indicada no existe.');
-  if (d.lugarId && !(await A.lugarActivo(c, d.lugarId))) throw invalido('El lugar indicado no existe.');
+  // Dónde (si no cambió el valor histórico ya guardado, se permite aunque luego se desactivara)
+  if (d.sedeId && d.sedeId !== anterior?.sede_id && !(await A.sedeActiva(c, d.sedeId))) throw invalido('La sede indicada no existe.');
+  if (d.lugarId && d.lugarId !== anterior?.lugar_id && !(await A.lugarActivo(c, d.lugarId))) throw invalido('El lugar indicado no existe.');
   let lugarId = d.lugarId;
   let lugarTexto = d.lugarId ? null : d.lugarTexto;
   if (lugarTexto && d.guardarLugar) {
@@ -179,10 +179,14 @@ async function preparar(c: Consulta, u: Usuario, d: Entrada, anterior: A.Activid
   };
 }
 
-async function fijarEquipo(c: Consulta, actividadId: number, responsable: number, pedidos: number[]) {
+async function fijarEquipo(c: Consulta, actividadId: number, responsable: number, pedidos: number[], existentes: number[] = []) {
   const unicos = [...new Set(pedidos)].filter(p => p !== responsable);
-  const activos = await A.personasActivas(c, unicos);
-  if (activos.length !== unicos.length) throw invalido('Alguno de los participantes ya no está activo. Revise la lista.');
+  const actuales = new Set(existentes);
+  const nuevos = unicos.filter(p => !actuales.has(p));
+  if (nuevos.length) {
+    const activos = await A.personasActivas(c, nuevos);
+    if (activos.length !== nuevos.length) throw invalido('Alguno de los participantes ya no está activo. Revise la lista.');
+  }
   await A.fijarParticipantes(c, actividadId, unicos);
 }
 
@@ -216,7 +220,7 @@ export async function editar(u: Usuario, id: number, d: Entrada) {
     }
     const datos = await preparar(c, u, d, anterior);
     await A.actualizar(c, id, datos);
-    await fijarEquipo(c, id, datos.responsablePersonaId, d.participantes);
+    await fijarEquipo(c, id, datos.responsablePersonaId, d.participantes, equipo.map(p => p.persona_id));
     return unaVista(c, u, id);
   });
 }

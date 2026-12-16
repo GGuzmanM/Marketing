@@ -17,13 +17,14 @@ interface Origen { ip: string | null; agente: string | null }
 const MENSAJE_FALLO = 'Usuario o contraseña incorrectos.';
 
 export async function iniciarSesion(usuario: string, contrasena: string, origen: Origen) {
-  // El resultado se decide dentro de la transacción, pero el error se lanza después
-  // del commit: así los intentos fallidos y los bloqueos quedan guardados.
-  const resultado = await conContexto({ ip: origen.ip }, async c => {
-    const u = await Usuario.buscarPorUsuario(c, usuario);
-    // Se compara siempre, exista o no el usuario, para no revelar cuáles existen.
-    const correcta = await verificarContrasena(contrasena, u?.hash_contrasena ?? HASH_RELLENO);
+  // 1. Lectura + bcrypt fuera de la transacción para no retener conexiones del pool (~250ms CPU).
+  const previo = await Usuario.buscarPorUsuario(bd(), usuario);
+  // Se compara siempre, exista o no el usuario, para no revelar cuáles existen.
+  const correcta = await verificarContrasena(contrasena, previo?.hash_contrasena ?? HASH_RELLENO);
 
+  // 2. Transacción corta con bloqueo de fila (FOR UPDATE) para evitar carreras TOCTOU en el bloqueo.
+  const resultado = await conContexto({ ip: origen.ip }, async c => {
+    const u = await Usuario.buscarPorUsuario(c, usuario, true);
     if (!u || !u.activo) {
       await Evento.registrar(c, { tipo: 'login_fallido', usuarioIntentado: usuario, ...origen, detalle: { motivo: u ? 'inactivo' : 'no_existe' } });
       return { error: new ErrorApp(401, MENSAJE_FALLO, 'credenciales') };
@@ -32,11 +33,12 @@ export async function iniciarSesion(usuario: string, contrasena: string, origen:
       await Evento.registrar(c, { tipo: 'login_fallido', usuarioId: u.id, usuarioIntentado: usuario, ...origen, detalle: { motivo: 'bloqueado' } });
       return { error: bloqueado() };
     }
-    if (!correcta) {
-      const bloquear = u.intentos_fallidos + 1 >= MAX_INTENTOS;
-      await Usuario.registrarFallo(c, u.id, bloquear ? MINUTOS_BLOQUEO : null);
-      await Evento.registrar(c, { tipo: bloquear ? 'bloqueo' : 'login_fallido', usuarioId: u.id, usuarioIntentado: usuario, ...origen });
-      return { error: bloquear ? bloqueado() : new ErrorApp(401, MENSAJE_FALLO, 'credenciales') };
+    // Si la contraseña cambió justo entre la lectura y el bloqueo, se rechaza con seguridad
+    const valida = correcta && previo?.hash_contrasena === u.hash_contrasena;
+    if (!valida) {
+      const { bloqueado: bloqueo } = await Usuario.registrarFallo(c, u.id, MAX_INTENTOS, MINUTOS_BLOQUEO);
+      await Evento.registrar(c, { tipo: bloqueo ? 'bloqueo' : 'login_fallido', usuarioId: u.id, usuarioIntentado: usuario, ...origen });
+      return { error: bloqueo ? bloqueado() : new ErrorApp(401, MENSAJE_FALLO, 'credenciales') };
     }
 
     await Usuario.registrarIngreso(c, u.id);
@@ -77,14 +79,20 @@ export async function cerrarSesion(token: string, usuarioId: number, origen: Ori
 }
 
 export async function cambiarContrasena(usuarioId: number, actual: string, nueva: string, huellaActual: string, origen: Origen) {
+  // Verificación y cálculo de hash fuera de la transacción para no bloquear el pool de BD
+  const previo = await Usuario.buscarPorId(bd(), usuarioId);
+  if (!previo) throw noAutorizado();
+  if (!(await verificarContrasena(actual, previo.hash_contrasena))) throw invalido('La contraseña actual no es correcta.');
+  if (actual === nueva) throw invalido('La contraseña nueva debe ser distinta de la actual.');
+  const problema = problemaContrasena(nueva, previo.usuario);
+  if (problema) throw invalido(problema);
+  const nuevoHash = await hashContrasena(nueva);
+
   await conContexto({ usuarioId, ip: origen.ip, motivo: 'cambio de contraseña' }, async c => {
-    const u = await Usuario.buscarPorId(c, usuarioId);
+    const u = await Usuario.buscarPorId(c, usuarioId, true);
     if (!u) throw noAutorizado();
-    if (!(await verificarContrasena(actual, u.hash_contrasena))) throw invalido('La contraseña actual no es correcta.');
-    if (actual === nueva) throw invalido('La contraseña nueva debe ser distinta de la actual.');
-    const problema = problemaContrasena(nueva, u.usuario);
-    if (problema) throw invalido(problema);
-    await Usuario.cambiarContrasena(c, usuarioId, await hashContrasena(nueva), false);
+    if (u.hash_contrasena !== previo.hash_contrasena) throw invalido('La contraseña actual cambió recientemente. Intente de nuevo.');
+    await Usuario.cambiarContrasena(c, usuarioId, nuevoHash, false);
     await Sesion.revocarOtras(c, usuarioId, huellaActual);
     await Evento.registrar(c, { tipo: 'cambio_contrasena', usuarioId, ...origen });
   });

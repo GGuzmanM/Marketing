@@ -59,6 +59,7 @@ function valores(d: Cat.DefinicionCatalogo, datos: Record<string, unknown>, esNu
     }
     switch (campo.tipo) {
       case 'texto': case 'texto_largo': {
+        if (typeof bruto !== 'string' && typeof bruto !== 'number') throw invalido(`"${campo.etiqueta}" debe ser texto.`);
         const t = String(bruto).trim();
         if (t.length > (campo.tipo === 'texto' ? 150 : 2000)) throw invalido(`"${campo.etiqueta}" es demasiado largo.`);
         v[campo.nombre] = campo.nombre === 'codigo' ? t.toUpperCase() : t;
@@ -68,24 +69,38 @@ function valores(d: Cat.DefinicionCatalogo, datos: Record<string, unknown>, esNu
         break;
       }
       case 'entero': case 'referencia': {
+        if (typeof bruto === 'boolean' || typeof bruto === 'object') throw invalido(`"${campo.etiqueta}" no es válido.`);
         const n = Number(bruto);
-        if (!Number.isInteger(n) || n < 0 || (campo.tipo === 'referencia' && n === 0)) throw invalido(`"${campo.etiqueta}" no es válido.`);
+        const max = campo.tipo === 'entero' ? 32767 : Number.MAX_SAFE_INTEGER;
+        if (!Number.isInteger(n) || n < 0 || n > max || (campo.tipo === 'referencia' && n === 0)) {
+          throw invalido(`"${campo.etiqueta}" no es válido.`);
+        }
         v[campo.nombre] = n;
         break;
       }
       case 'booleano':
+        if (typeof bruto !== 'boolean' && bruto !== 'true' && bruto !== 'false') {
+          throw invalido(`"${campo.etiqueta}" no es válido.`);
+        }
         v[campo.nombre] = bruto === true || bruto === 'true';
         break;
       case 'opcion':
-        if (!campo.opciones!.some(o => o.valor === bruto)) throw invalido(`Elija una opción válida en "${campo.etiqueta}".`);
+        if (typeof bruto !== 'string' || !campo.opciones!.some(o => o.valor === bruto)) {
+          throw invalido(`Elija una opción válida en "${campo.etiqueta}".`);
+        }
         v[campo.nombre] = bruto;
         break;
-      case 'lista':
-        v[campo.nombre] = (Array.isArray(bruto) ? bruto : String(bruto).split(','))
-          .map(x => String(x).trim().toLowerCase().replace(/^\./, '')).filter(Boolean);
+      case 'lista': {
+        if (!Array.isArray(bruto) && typeof bruto !== 'string') throw invalido(`"${campo.etiqueta}" debe ser una lista.`);
+        const items = (Array.isArray(bruto) ? bruto : bruto.split(','))
+          .map(x => (typeof x === 'string' || typeof x === 'number' ? String(x).trim().toLowerCase().replace(/^\./, '') : ''))
+          .filter(Boolean);
+        if (items.length > 100) throw invalido(`"${campo.etiqueta}" tiene demasiados elementos.`);
+        v[campo.nombre] = [...new Set(items)];
         break;
+      }
       case 'color':
-        if (!/^#[0-9a-fA-F]{6}$/.test(String(bruto))) throw invalido('El color debe tener la forma #1F4E79.');
+        if (typeof bruto !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(bruto)) throw invalido('El color debe tener la forma #1F4E79.');
         v[campo.nombre] = bruto;
         break;
     }

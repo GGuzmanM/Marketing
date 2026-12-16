@@ -103,19 +103,31 @@ export async function buscarGuiones(u: Usuario, buscado: string) {
   return T.buscarGuiones(bd(), { texto: buscado, verConfidenciales: u.permisos.includes('confidencial.ver'), personaId: u.personaId });
 }
 
-/** Contadores para la pantalla de inicio. */
+/** Contadores para la pantalla de inicio (sin cargar adjuntos ni hacer N+1). */
 export async function resumen(u: Usuario) {
   const db = bd();
-  const filas = await T.contarPorEstado(db, { verConfidenciales: u.permisos.includes('confidencial.ver'), personaId: u.personaId });
+  const verConfidenciales = u.permisos.includes('confidencial.ver');
+  const filas = await T.contarPorEstado(db, { verConfidenciales, personaId: u.personaId });
   const total = (estados: string[]) => filas.filter(f => estados.includes(f.estado)).reduce((s, f) => s + f.total, 0);
   const mios = (estados: string[]) => filas.filter(f => estados.includes(f.estado)).reduce((s, f) => s + f.mios, 0);
   const abiertos = ['pendiente', 'en_curso', 'por_corregir', 'en_revision'];
+
+  const enRev = await T.pendientesDeDecision(db, { verConfidenciales, personaId: u.personaId });
+  let porDecidir = 0;
+  if (enRev.length) {
+    const delegaciones = await T.delegacionesPiezas(db, u.personaId);
+    for (const f of enRev) {
+      const cap = capacidad(u, f, f.solicitante_persona_id, delegaciones);
+      const propio = !f.permite_autoaprobacion && f.autor_persona_id === u.personaId;
+      if ((cap.directa || cap.delegacion) && !propio) porDecidir++;
+    }
+  }
   return {
     enCurso: total(['pendiente', 'en_curso']),
     enRevision: total(['en_revision']),
     porCorregir: total(['por_corregir']),
     mios: mios(abiertos),
-    porDecidir: (await pendientes(u)).filter(p => p.modo === 'decidir').length,
+    porDecidir,
   };
 }
 
@@ -165,8 +177,9 @@ export async function crear(u: Usuario, d: DatosTrabajo) {
     if (d.fechaCompromiso && d.fechaCompromiso < hoy()) throw invalido('La fecha de compromiso no puede ser anterior a hoy.');
     const datos = await limpiarDatos(c, d.tipoPiezaId ?? null, d.datos);
     const implicados = [...new Set(d.implicados ?? [])].filter(p => p !== d.responsablePersonaId);
-    for (const p of implicados) {
-      if (!(await Catalogo.personaActiva(c, p))) throw invalido('Una de las personas del equipo no existe o está inactiva.');
+    if (implicados.length) {
+      const activos = await Catalogo.personasActivas(c, implicados);
+      if (activos.length !== implicados.length) throw invalido('Una de las personas del equipo no existe o está inactiva.');
     }
 
     let ticket: Ticket.TicketDetalle | null = null;
@@ -229,6 +242,17 @@ export async function editar(u: Usuario, codigo: string, d: CambiosTrabajo) {
     }
     if (d.confidencial !== undefined && d.confidencial !== t.confidencial) {
       if (!dirige) throw prohibido('Solo el responsable o quien coordina puede cambiar la marca de confidencial.');
+      if (!d.confidencial) {
+        if (!u.permisos.includes('confidencial.ver')) {
+          throw prohibido('Solo quien coordina con acceso a confidenciales puede quitar la marca de confidencial.');
+        }
+        if (t.ticket_id) {
+          const tk = await c.query<{ confidencial: boolean }>('select confidencial from tic.ticket where id = $1', [t.ticket_id]);
+          if (tk.rows[0]?.confidencial) {
+            throw conflicto('No se puede quitar confidencial: la solicitud vinculada es confidencial.');
+          }
+        }
+      }
       cambios.confidencial = d.confidencial;
     }
     const nuevoResponsable = d.responsablePersonaId !== undefined && d.responsablePersonaId !== t.responsable_persona_id
@@ -246,10 +270,12 @@ export async function editar(u: Usuario, codigo: string, d: CambiosTrabajo) {
     }
     if (nuevoResponsable) await T.reasignarEtapasAbiertas(c, t.id, t.responsable_persona_id, nuevoResponsable);
     if (d.implicados) {
-      for (const p of d.implicados) {
-        if (!(await Catalogo.personaActiva(c, p))) throw invalido('Una de las personas implicadas no existe o está inactiva.');
+      const unicos = [...new Set(d.implicados)];
+      if (unicos.length) {
+        const activos = await Catalogo.personasActivas(c, unicos);
+        if (activos.length !== unicos.length) throw invalido('Una de las personas implicadas no existe o está inactiva.');
       }
-      await T.fijarImplicados(c, t.id, d.implicados.filter(p => p !== (nuevoResponsable ?? t.responsable_persona_id)));
+      await T.fijarImplicados(c, t.id, unicos.filter(p => p !== (nuevoResponsable ?? t.responsable_persona_id)));
     }
     return { codigo: t.codigo };
   });
@@ -424,8 +450,10 @@ async function trasCambioDeFinal<R extends { codigo: string }>(antes: number | n
 export type Accion = 'iniciar' | 'pausar' | 'reanudar' | 'descartar';
 
 export async function ejecutarAccion(u: Usuario, codigo: string, accion: Accion, d: { motivo?: string | null; motivoId?: number | null }) {
-  return bd().transaccion(async c => {
+  const finalAntes = { valor: null as number | null };
+  const resultado = await bd().transaccion(async c => {
     const { t, participa } = await cargar(c, u, codigo, true);
+    finalAntes.valor = t.version_final_id;
     const etapas = await T.etapas(c, t.id);
     const actual = etapas.find(e => e.id === t.etapa_actual_id) ?? etapas[0];
     const edita = puedeEditar(u, participa);
@@ -464,7 +492,7 @@ export async function ejecutarAccion(u: Usuario, codigo: string, accion: Accion,
         }
         await T.actualizar(c, t.id, {
           estado: 'descartado', descarte_motivo_id: motivo?.id ?? null, descarte_detalle: detalle,
-          descartado_en: 'now', descartado_por: u.id, cerrado_en: 'now',
+          descartado_en: 'now', descartado_por: u.id, cerrado_en: 'now', version_final_id: null,
         });
         // Si era el último abierto y otro trabajo de la solicitud sí terminó, la solicitud queda por validar
         await entregarSolicitud(c, t);
@@ -472,6 +500,7 @@ export async function ejecutarAccion(u: Usuario, codigo: string, accion: Accion,
       }
     }
   });
+  return accion === 'descartar' ? trasCambioDeFinal(finalAntes.valor, resultado) : resultado;
 }
 
 /** Guarda el borrador de la versión en curso: texto (guion), enlace y notas para quien revisa. */
@@ -552,6 +581,7 @@ export async function terminarEtapa(u: Usuario, codigo: string, etapaId: number,
       if (!p) throw invalido('Indique dónde y cuándo se publicó o entregó.');
       if (p.fecha > hoy()) throw invalido('La fecha no puede ser futura: registre la publicación cuando ya ocurrió.');
       if (!(await Catalogo.canales(c)).some(x => x.id === p.canalId)) throw invalido('Elija el canal.');
+      if (p.sedeId && !(await Catalogo.sedeActiva(c, p.sedeId))) throw invalido('La sede indicada no existe o está inactiva.');
       await T.registrarPublicacion(c, {
         trabajoId: t.id, versionId: t.version_final_id, canalId: p.canalId, tipo: p.tipo, fecha: p.fecha,
         enlace: texto(p.enlace), cantidad: p.cantidad ?? null, sedeId: p.sedeId ?? null, notas: texto(p.notas),
@@ -570,21 +600,33 @@ export async function terminarEtapa(u: Usuario, codigo: string, etapaId: number,
 
 /** Salta una etapa marcada como opcional en la plantilla. */
 export async function omitirEtapa(u: Usuario, codigo: string, etapaId: number, motivo: string | null) {
-  return bd().transaccion(async c => {
+  const finalAntes = { valor: null as number | null };
+  const resultado = await bd().transaccion(async c => {
     const { t, participa } = await cargar(c, u, codigo, true);
+    finalAntes.valor = t.version_final_id;
     if (!puedeEditar(u, participa)) throw prohibido();
     if (!['en_curso', 'por_corregir'].includes(t.estado)) throw conflicto(`No se puede avanzar con el trabajo en estado "${ESTADOS[t.estado]}".`);
     const etapas = await T.etapas(c, t.id);
     const e = etapas.find(x => x.id === etapaId);
     if (!e || e.id !== t.etapa_actual_id) throw conflicto('Esa no es la etapa en curso del trabajo.');
     if (!e.opcional) throw conflicto('Esta etapa es obligatoria en el flujo.');
-    const v = (await T.versiones(c, t.id)).filter(x => x.trabajo_etapa_id === e.id).at(-1);
+    const todasVersiones = await T.versiones(c, t.id);
+    const v = todasVersiones.filter(x => x.trabajo_etapa_id === e.id).at(-1);
     await fijar(c, u, [`${e.nombre} omitida`, texto(motivo)].filter(Boolean).join(': '));
     if (v?.estado === 'borrador') await T.actualizarVersion(c, v.id, { estado: 'anulada', cerrada_en: 'now' });
     await T.actualizarEtapa(c, e.id, { estado: 'omitida', terminado_en: 'now' });
+
+    // Si se omite la última etapa de producción pendiente, la versión final pasa a ser la última aprobada previa
+    const quedaProduccion = etapas.some(x => x.orden > e.orden && x.tipo === 'produccion' && x.estado !== 'omitida');
+    if (e.tipo === 'produccion' && !quedaProduccion && !t.version_final_id) {
+      const previa = [...etapas].reverse().find(x => x.orden < e.orden && x.tipo === 'produccion' && x.estado === 'aprobada');
+      const vFinal = previa ? todasVersiones.filter(x => x.trabajo_etapa_id === previa.id && x.estado === 'aprobada').at(-1) : null;
+      if (vFinal) await T.actualizar(c, t.id, { version_final_id: vFinal.id });
+    }
     const estado = await avanzar(c, t, etapas, { ...e, tipo: 'registro' }, v?.id ?? 0);
     return { codigo: t.codigo, estado };
   });
+  return trasCambioDeFinal(finalAntes.valor, resultado);
 }
 
 // ---------------------------------------------------------------------
@@ -641,9 +683,11 @@ export async function decidir(u: Usuario, codigo: string, versionId: number, d: 
       if (n.tipo_aprobador === 'rol') {
         if (!persona || !(await T.personasConRol(c, cap.roles)).some(p => p.id === persona)) throw invalido('Indique quién tomó la decisión.');
       } else if (persona) {
-        // Con solicitud, la conformidad es del solicitante; sin ella, de quien tiene el rol alterno del nivel
-        const valida = t.ticket_id ? await Catalogo.personaActiva(c, persona) : (await T.personasConRol(c, cap.roles)).some(p => p.id === persona);
-        if (!valida) throw invalido(t.ticket_id ? 'La persona indicada no existe.' : 'Indique quién dio la conformidad.');
+        // Con solicitud, la conformidad es del solicitante (si ya existe, debe coincidir); sin ella, de quien tiene el rol alterno del nivel
+        const valida = t.ticket_id
+          ? (t.solicitante_persona_id ? persona === t.solicitante_persona_id : await Catalogo.personaActiva(c, persona))
+          : (await T.personasConRol(c, cap.roles)).some(p => p.id === persona);
+        if (!valida) throw invalido(t.ticket_id ? 'La persona indicada no corresponde al solicitante.' : 'Indique quién dio la conformidad.');
       } else {
         persona = t.ticket_id ? await T.personaDelSolicitante(c, t.ticket_id) : null;
         if (!persona) throw invalido('Indique quién dio la conformidad.');
@@ -715,14 +759,13 @@ export async function decidir(u: Usuario, codigo: string, versionId: number, d: 
 /** Lo que espera una decisión: lo que la persona puede decidir y lo que puede registrar en nombre de otra. */
 export async function pendientes(u: Usuario) {
   const db = bd();
-  const filas = await T.pendientesDeDecision(db);
+  const verConfidenciales = u.permisos.includes('confidencial.ver');
+  const filas = await T.pendientesDeDecision(db, { verConfidenciales, personaId: u.personaId });
   if (!filas.length) return [];
   const delegaciones = await T.delegacionesPiezas(db, u.personaId);
-  const verConfidenciales = u.permisos.includes('confidencial.ver');
   const archivos = await Archivo.deVersiones(db, filas.map(f => f.version_id));
   const salida: (T.Pendiente & { modo: 'decidir' | 'registrar'; porDelegacionDe: string | null; archivos: Archivo.ArchivoVista[] })[] = [];
   for (const f of filas) {
-    if (f.confidencial && !verConfidenciales && !(await T.participa(db, f.trabajo_id, u.personaId))) continue;
     const cap = capacidad(u, f, f.solicitante_persona_id, delegaciones);
     const propio = !f.permite_autoaprobacion && f.autor_persona_id === u.personaId;
     const adjuntos = archivos.filter(a => a.etapa_version_id === f.version_id);
