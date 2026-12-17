@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { api, esAborto, ErrorApi, type Catalogos } from '../services/api';
+import { api, esAborto, ErrorApi, invalidarCacheApi, type Catalogos } from '../services/api';
 import { copiarTexto, verFechaHora } from '../services/formato';
 import { Avatar, Campo, Esqueleto, Vacio } from '../components/Campo';
 import { Icono } from '../components/Icono';
@@ -167,6 +167,7 @@ function NuevaPersona({ roles, alCrear }: { roles: Rol[]; alCrear: () => void })
         ...persona, esExterno: false,
         cuenta: conCuenta ? { usuario: usuario.trim(), roles: rolesElegidos } : undefined,
       }));
+      invalidarCacheApi('/catalogos');
       alCrear();
     } catch (err) {
       const ea = err as ErrorApi;

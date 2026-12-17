@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, esAborto, type TicketResumen } from '../services/api';
+import { hayCapaAbierta } from '../services/capas';
 import { ESTADOS, PRIORIDADES, guardarLocal, hoyISO, leerLocal, verFecha, verFechaHora } from '../services/formato';
 import { Avatar, Esqueleto, EstadoEtiqueta, Plazo, Vacio } from '../components/Campo';
 import { Cabecera, Resumen, contar } from '../components/Cabecera';
@@ -34,7 +35,8 @@ export function Solicitudes() {
   const { puede } = useSesion();
   const navegar = useNavigate();
   const [params, setParams] = useSearchParams();
-  const vista = params.get('vista') ?? leerLocal('mkt_vista_solicitudes') ?? 'tablero';
+  const vistaCruda = params.get('vista') ?? leerLocal('mkt_vista_solicitudes') ?? 'tablero';
+  const vista = vistaCruda === 'lista' ? 'lista' : 'tablero';
   const filtro = FILTROS.find(f => f.clave === params.get('ver')) ?? FILTROS[0];
   const mias = params.get('mias') === '1';
   const rapido = params.get('rapido') ?? '';
@@ -46,12 +48,13 @@ export function Solicitudes() {
   const [recarga, setRecarga] = useState(0);
   const buscadorRef = useRef<HTMLInputElement>(null);
 
-  // Atajo "/" para enfocar el buscador al instante
+  // Atajo "/" para enfocar el buscador al instante (ignora si hay un modal o campo editable activo)
   useEffect(() => {
     const alTecla = (e: KeyboardEvent) => {
-      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || hayCapaAbierta()) return;
+      const objetivo = e.target as HTMLElement | null;
+      const tag = objetivo?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || objetivo?.isContentEditable) return;
       e.preventDefault();
       buscadorRef.current?.focus();
     };
@@ -109,7 +112,7 @@ export function Solicitudes() {
   return (
     <div className="pagina">
       <Cabecera icono="solicitudes" titulo="Solicitudes" acciones={<>
-        <Link to="/solicitar" target="_blank" className="boton boton-secundario"><Icono nombre="externo" />Formulario público</Link>
+        <Link to="/solicitar" target="_blank" rel="noopener noreferrer" className="boton boton-secundario"><Icono nombre="externo" />Formulario público</Link>
         {puede('ticket.registrar') && <Link to="/solicitudes/registrar" className="boton"><Icono nombre="mas" />Registrar pedido</Link>}
       </>}>
         Lo que las áreas piden a Marketing, de la recepción al cierre.
@@ -129,7 +132,12 @@ export function Solicitudes() {
             {vista === 'lista' && (
               <div className="pestanas" role="tablist" aria-label="Estado">
                 {FILTROS.map(f => (
-                  <button key={f.clave} type="button" role="tab" aria-selected={f === filtro} className={f === filtro ? 'activa' : ''} onClick={() => cambiar('ver', f.clave)}>
+                  <button key={f.clave} type="button" role="tab" aria-selected={f === filtro} className={f === filtro ? 'activa' : ''}
+                    onClick={() => setParams(p => {
+                      p.set('ver', f.clave);
+                      if (f.clave === 'cerradas') p.delete('rapido');
+                      return p;
+                    }, { replace: true })}>
                     {f.texto}
                   </button>
                 ))}
@@ -149,17 +157,17 @@ export function Solicitudes() {
         {/* Filtros rápidos de 1 clic cuando hay urgentes, atrasadas o sin asignar */}
         {(urgentes > 0 || atrasadas > 0 || sinAsignar > 0 || rapido) && (
           <div className="filtros-rapidos" role="group" aria-label="Filtros rápidos">
-            {urgentes > 0 && (
+            {(urgentes > 0 || rapido === 'urgentes') && (
               <button type="button" className={`filtro-chip tono-rojo ${rapido === 'urgentes' ? 'activa' : ''}`} onClick={() => alternarRapido('urgentes')}>
                 Urgentes <span className="cuenta">{urgentes}</span>
               </button>
             )}
-            {atrasadas > 0 && (
+            {(atrasadas > 0 || rapido === 'atrasadas') && (
               <button type="button" className={`filtro-chip tono-ambar ${rapido === 'atrasadas' ? 'activa' : ''}`} onClick={() => alternarRapido('atrasadas')}>
                 Atrasadas <span className="cuenta">{atrasadas}</span>
               </button>
             )}
-            {sinAsignar > 0 && (
+            {(sinAsignar > 0 || rapido === 'sin_asignar') && (
               <button type="button" className={`filtro-chip tono-azul ${rapido === 'sin_asignar' ? 'activa' : ''}`} onClick={() => alternarRapido('sin_asignar')}>
                 Sin asignar <span className="cuenta">{sinAsignar}</span>
               </button>

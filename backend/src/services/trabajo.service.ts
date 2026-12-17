@@ -227,7 +227,9 @@ export async function editar(u: Usuario, codigo: string, d: CambiosTrabajo) {
   return bd().transaccion(async c => {
     const { t, participa } = await cargar(c, u, codigo, true);
     if (!puedeEditar(u, participa)) throw prohibido();
-    if (CERRADOS.includes(t.estado)) throw conflicto(`No se puede editar un trabajo en estado "${ESTADOS[t.estado]}".`);
+    if (CERRADOS.includes(t.estado) || t.estado === 'en_pausa') {
+      throw conflicto(`No se puede editar un trabajo en estado "${ESTADOS[t.estado]}".`);
+    }
     const dirige = u.permisos.includes('trabajo.reasignar') || t.responsable_persona_id === u.personaId;
 
     const cambios: Record<string, unknown> = {
@@ -270,6 +272,7 @@ export async function editar(u: Usuario, codigo: string, d: CambiosTrabajo) {
     }
     if (nuevoResponsable) await T.reasignarEtapasAbiertas(c, t.id, t.responsable_persona_id, nuevoResponsable);
     if (d.implicados) {
+      if (!dirige) throw prohibido('Solo el responsable o quien coordina puede modificar el equipo del trabajo.');
       const unicos = [...new Set(d.implicados)];
       if (unicos.length) {
         const activos = await Catalogo.personasActivas(c, unicos);
@@ -582,14 +585,16 @@ export async function terminarEtapa(u: Usuario, codigo: string, etapaId: number,
       if (p.fecha > hoy()) throw invalido('La fecha no puede ser futura: registre la publicación cuando ya ocurrió.');
       if (!(await Catalogo.canales(c)).some(x => x.id === p.canalId)) throw invalido('Elija el canal.');
       if (p.sedeId && !(await Catalogo.sedeActiva(c, p.sedeId))) throw invalido('La sede indicada no existe o está inactiva.');
+      tipoPublicacion = p.tipo;
+      await fijar(c, u, `${TIPOS_PUBLICACION[tipoPublicacion]}: ${e.nombre}`);
       await T.registrarPublicacion(c, {
         trabajoId: t.id, versionId: t.version_final_id, canalId: p.canalId, tipo: p.tipo, fecha: p.fecha,
         enlace: texto(p.enlace), cantidad: p.cantidad ?? null, sedeId: p.sedeId ?? null, notas: texto(p.notas),
       });
-      tipoPublicacion = p.tipo;
+    } else {
+      await fijar(c, u, `${e.nombre} terminada`);
     }
 
-    await fijar(c, u, tipoPublicacion ? `${TIPOS_PUBLICACION[tipoPublicacion]}: ${e.nombre}` : `${e.nombre} terminada`);
     await T.actualizarVersion(c, v.id, { estado: 'aprobada', enviada_en: 'now', enviada_por: u.id, cerrada_en: 'now' });
     await T.actualizarEtapa(c, e.id, { estado: 'aprobada', terminado_en: 'now' });
     const estado = await avanzar(c, t, etapas, e, v.id, tipoPublicacion);

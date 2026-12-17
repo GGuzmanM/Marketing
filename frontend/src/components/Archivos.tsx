@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { api, mensajeDe, type ArchivoVista, type DestinoArchivo } from '../services/api';
+import { esCapaSuperior, useCapaModal } from '../services/capas';
 import { copiarTexto } from '../services/formato';
 import { claseDe, subirArchivo, urlArchivo, urlMiniatura, verTamano, type ArchivoSubido } from '../services/subidas';
 import { Icono } from './Icono';
@@ -227,7 +228,12 @@ export function ListaArchivos({ archivos, puedeDescargar, alQuitar }: {
     const clase = claseDe(a.extension);
     if (clase === 'imagen' || clase === 'video' || clase === 'audio') setViendoUuid(a.uuid);
     else if (clase === 'pdf' || clase === 'texto') window.open(urlArchivo(a.uuid), '_blank', 'noopener');
-    else if (puedeDescargar) window.location.assign(urlArchivo(a.uuid, true));
+    else if (puedeDescargar) {
+      const enlace = document.createElement('a');
+      enlace.href = urlArchivo(a.uuid, true);
+      enlace.download = a.nombre;
+      enlace.click();
+    }
   };
 
   return (
@@ -256,7 +262,7 @@ export function ListaArchivos({ archivos, puedeDescargar, alQuitar }: {
               </div>
               <div className="archivo-acciones">
                 {puedeDescargar && (
-                  <a className="boton-icono" href={urlArchivo(a.uuid, true)} title={`Descargar ${a.nombre}`} aria-label={`Descargar ${a.nombre}`}>
+                  <a className="boton-icono" href={urlArchivo(a.uuid, true)} download={a.nombre} title={`Descargar ${a.nombre}`} aria-label={`Descargar ${a.nombre}`}>
                     <Icono nombre="descargar" tamano={17} />
                   </a>
                 )}
@@ -272,7 +278,6 @@ export function ListaArchivos({ archivos, puedeDescargar, alQuitar }: {
       </ul>
       {indice >= 0 && (
         <Visor
-          key={galeria[indice].uuid}
           archivo={galeria[indice]}
           posicion={galeria.length > 1 ? { actual: indice + 1, total: galeria.length } : undefined}
           alAnterior={galeria.length > 1 ? () => setViendoUuid(galeria[(indice - 1 + galeria.length) % galeria.length].uuid) : undefined}
@@ -296,28 +301,36 @@ function Visor({ archivo, posicion, alAnterior, alSiguiente, puedeDescargar, alC
   const clase = claseDe(archivo.extension);
   const [fallo, setFallo] = useState(false);
   const [zoom, setZoom] = useState(false);
+  const visorRef = useRef<HTMLDivElement>(null);
+  const alAnteriorRef = useRef(alAnterior);
+  const alSiguienteRef = useRef(alSiguiente);
+  alAnteriorRef.current = alAnterior;
+  alSiguienteRef.current = alSiguiente;
 
   useEffect(() => {
-    const anterior = document.activeElement as HTMLElement | null;
-    document.body.style.overflow = 'hidden';
+    setFallo(false);
+    setZoom(false);
+  }, [archivo.uuid]);
+
+  const capaIdRef = useCapaModal(true, visorRef, alCerrar, { bloqueante: true });
+
+  useEffect(() => {
     const tecla = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') alCerrar();
-      else if (e.key === 'ArrowLeft' && alAnterior) { e.preventDefault(); alAnterior(); }
-      else if (e.key === 'ArrowRight' && alSiguiente) { e.preventDefault(); alSiguiente(); }
+      if (!esCapaSuperior(capaIdRef.current)) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'VIDEO' || tag === 'AUDIO' || tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.key === 'ArrowLeft' && alAnteriorRef.current) { e.preventDefault(); alAnteriorRef.current(); }
+      else if (e.key === 'ArrowRight' && alSiguienteRef.current) { e.preventDefault(); alSiguienteRef.current(); }
     };
     window.addEventListener('keydown', tecla);
-    return () => {
-      window.removeEventListener('keydown', tecla);
-      document.body.style.overflow = '';
-      anterior?.focus?.();
-    };
-  }, [alCerrar, alAnterior, alSiguiente]);
+    return () => window.removeEventListener('keydown', tecla);
+  }, [capaIdRef]);
 
   const meta = [verTamano(archivo.tamano_bytes), archivo.ancho_px && archivo.alto_px ? `${archivo.ancho_px}×${archivo.alto_px}` : null, archivo.subido_por].filter(Boolean).join(' · ');
 
   return createPortal(
     <div className="velo velo-visor" onMouseDown={e => { if (e.target === e.currentTarget) alCerrar(); }}>
-      <div className="visor entrar" role="dialog" aria-modal="true" aria-label={archivo.nombre}>
+      <div ref={visorRef} tabIndex={-1} className="visor entrar" role="dialog" aria-modal="true" aria-label={archivo.nombre}>
         <div className="visor-barra">
           <div style={{ minWidth: 0 }}>
             <span className="archivo-nombre" style={{ display: 'block' }} title={archivo.nombre}>{archivo.nombre}</span>
@@ -340,7 +353,7 @@ function Visor({ archivo, posicion, alAnterior, alSiguiente, puedeDescargar, alC
               </button>
             )}
             {puedeDescargar && (
-              <a className="boton boton-chico boton-secundario" href={urlArchivo(archivo.uuid, true)}>
+              <a className="boton boton-chico boton-secundario" href={urlArchivo(archivo.uuid, true)} download={archivo.nombre}>
                 <Icono nombre="descargar" tamano={16} />Descargar
               </a>
             )}

@@ -1,4 +1,5 @@
 import type { Consulta } from '../config/db.js';
+import { escaparLike } from '../utils/validacion.js';
 
 export interface PersonaListado {
   id: number;
@@ -21,12 +22,13 @@ export interface PersonaListado {
 
 /** Personas con su cuenta (si tiene) y sus roles vigentes hoy. */
 export async function listar(c: Consulta, f: { texto?: string; incluirInactivos?: boolean }) {
+  const patron = f.texto ? `%${escaparLike(f.texto)}%` : null;
   const { rows } = await c.query<PersonaListado>(
     `select p.id, p.nombres, p.apellidos, p.correo, a.nombre as area, s.nombre as sede, p.cargo, p.es_externo, p.activo,
             u.id as usuario_id, u.usuario, u.activo as cuenta_activa,
             coalesce(u.bloqueado_hasta > now(), false) as bloqueado, u.debe_cambiar_contrasena, u.ultimo_acceso_en,
             coalesce((select array_agg(distinct r.codigo order by r.codigo)
-                        from seg.usuario_rol ur join seg.rol r on r.id = ur.rol_id
+                        from seg.usuario_rol ur join seg.rol r on r.id = ur.rol_id and r.activo
                        where ur.usuario_id = u.id and ur.vigente_desde <= current_date
                          and (ur.vigente_hasta is null or ur.vigente_hasta >= current_date)), '{}') as roles
        from seg.persona p
@@ -34,10 +36,10 @@ export async function listar(c: Consulta, f: { texto?: string; incluirInactivos?
        left join cat.area a on a.id = p.area_id
        left join cat.sede s on s.id = p.sede_id
       where ($1::boolean or p.activo)
-        and ($2::text is null or p.nombres || ' ' || p.apellidos ilike '%' || $2 || '%'
-             or u.usuario ilike '%' || $2 || '%' or p.correo ilike '%' || $2 || '%')
+        and ($2::text is null or p.nombres || ' ' || p.apellidos ilike $2 escape '\\'
+             or u.usuario ilike $2 escape '\\' or p.correo ilike $2 escape '\\')
       order by p.activo desc, p.nombres, p.apellidos`,
-    [!!f.incluirInactivos, f.texto || null],
+    [!!f.incluirInactivos, patron],
   );
   return rows;
 }

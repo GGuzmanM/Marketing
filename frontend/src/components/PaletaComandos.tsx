@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { api, esAborto, type TicketResumen, type TrabajoResumen } from '../services/api';
+import { useCapaModal } from '../services/capas';
 import { ESTADOS, ESTADOS_TRABAJO } from '../services/formato';
 import { useSesion } from '../services/sesion';
 import { useTema } from '../services/tema';
@@ -32,19 +33,17 @@ export function PaletaComandos({ abierta, alCerrar }: { abierta: boolean; alCerr
   const [vivos, setVivos] = useState<{ tickets: TicketResumen[]; trabajos: TrabajoResumen[] }>({ tickets: [], trabajos: [] });
   const [buscandoVivos, setBuscandoVivos] = useState(false);
   const entradaRef = useRef<HTMLInputElement>(null);
+  const paletaRef = useRef<HTMLDivElement>(null);
+  const listaRef = useRef<HTMLDivElement>(null);
+
+  useCapaModal(abierta, paletaRef, alCerrar, { autoFoco: false });
 
   useEffect(() => {
     if (!abierta) return;
     setBusqueda('');
     setIndice(0);
     setVivos({ tickets: [], trabajos: [] });
-    const anterior = document.activeElement as HTMLElement | null;
-    document.body.style.overflow = 'hidden';
     requestAnimationFrame(() => entradaRef.current?.focus());
-    return () => {
-      document.body.style.overflow = '';
-      anterior?.focus?.();
-    };
   }, [abierta]);
 
   // Búsqueda en vivo en solicitudes y trabajos a partir de 2 caracteres
@@ -174,10 +173,10 @@ export function PaletaComandos({ abierta, alCerrar }: { abierta: boolean; alCerr
     }
 
     if (q.length >= 2 && puede('ticket.ver') && !REGEX_TRABAJO.test(q)) {
-      directos.push({ id: 'buscar-tk', titulo: `Ver todo "${q}" en Solicitudes`, grupo: 'Acciones rápidas', icono: 'buscar', ejecutar: () => { alCerrar(); navegar(`/solicitudes?q=${encodeURIComponent(q)}`); } });
+      directos.push({ id: 'buscar-tk', titulo: `Ver todo "${q}" en Solicitudes`, grupo: 'Acciones rápidas', icono: 'buscar', ejecutar: () => { alCerrar(); navegar(`/solicitudes?vista=lista&ver=todas&q=${encodeURIComponent(q)}`); } });
     }
     if (q.length >= 2 && puede('trabajo.ver') && !REGEX_TICKET.test(q)) {
-      directos.push({ id: 'buscar-tr', titulo: `Ver todo "${q}" en Trabajos`, grupo: 'Acciones rápidas', icono: 'buscar', ejecutar: () => { alCerrar(); navegar(`/trabajos?q=${encodeURIComponent(q)}`); } });
+      directos.push({ id: 'buscar-tr', titulo: `Ver todo "${q}" en Trabajos`, grupo: 'Acciones rápidas', icono: 'buscar', ejecutar: () => { alCerrar(); navegar(`/trabajos?vista=lista&ver=todos&q=${encodeURIComponent(q)}`); } });
     }
     const filtrados = qLow
       ? base.filter(a => `${a.titulo} ${a.subtitulo ?? ''} ${a.palabras ?? ''}`.toLowerCase().includes(qLow))
@@ -187,18 +186,23 @@ export function PaletaComandos({ abierta, alCerrar }: { abierta: boolean; alCerr
 
   useEffect(() => { setIndice(0); }, [busqueda, vivos]);
 
+  useEffect(() => {
+    if (!abierta) return;
+    const activa = listaRef.current?.querySelector<HTMLElement>('.paleta-item.activa');
+    activa?.scrollIntoView({ block: 'nearest' });
+  }, [indice, abierta]);
+
   if (!abierta) return null;
 
   const manejarTecla = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') { e.preventDefault(); alCerrar(); }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); setIndice(i => (resultados.length ? (i + 1) % resultados.length : 0)); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); setIndice(i => (resultados.length ? (i + 1) % resultados.length : 0)); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setIndice(i => (resultados.length ? (i - 1 + resultados.length) % resultados.length : 0)); }
     else if (e.key === 'Enter' && resultados[indice]) { e.preventDefault(); resultados[indice].ejecutar(); }
   };
 
   return createPortal(
-    <div className="velo" onMouseDown={e => { if (e.target === e.currentTarget) alCerrar(); }}>
-      <div className="paleta entrar" role="dialog" aria-modal="true" aria-label="Búsqueda rápida y comandos" onKeyDown={manejarTecla}>
+    <div className="velo velo-paleta" onMouseDown={e => { if (e.target === e.currentTarget) alCerrar(); }}>
+      <div ref={paletaRef} tabIndex={-1} className="paleta entrar" role="dialog" aria-modal="true" aria-label="Búsqueda rápida y comandos" onKeyDown={manejarTecla}>
         <div className="paleta-buscador">
           <Icono nombre="buscar" tamano={18} />
           <input ref={entradaRef} type="search" value={busqueda} onChange={e => setBusqueda(e.target.value)}
@@ -206,7 +210,7 @@ export function PaletaComandos({ abierta, alCerrar }: { abierta: boolean; alCerr
           {buscandoVivos && <span className="paleta-estado">Buscando…</span>}
           <kbd className="tecla-atajo">Esc</kbd>
         </div>
-        <div className="paleta-lista" role="listbox">
+        <div ref={listaRef} className="paleta-lista" role="listbox">
           {resultados.length === 0 ? (
             <p className="tenue" style={{ padding: '1.25rem', textAlign: 'center', margin: 0 }}>No hay coincidencias para "{busqueda}".</p>
           ) : resultados.map((item, i) => (

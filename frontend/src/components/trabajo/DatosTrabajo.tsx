@@ -74,7 +74,9 @@ function Formulario({ t, opciones, catalogos, alCerrar, alGuardar }: {
 
   const cambiar = (campo: keyof typeof d) => (e: { target: { value: string } }) => setD({ ...d, [campo]: e.target.value });
   const tipo = catalogos?.tiposPieza.find(x => String(x.id) === d.tipoPiezaId);
-  const campos = (tipo && opciones?.camposPorGrupo[tipo.grupo]) || [];
+  const grupoActual = tipo?.grupo ?? (d.tipoPiezaId === String(t.tipo_pieza_id ?? '') ? t.tipo_pieza_grupo : null);
+  const campos = (grupoActual && opciones?.camposPorGrupo[grupoActual]) || [];
+  const tipoInactivo = !!t.tipo_pieza_id && !catalogos?.tiposPieza.some(x => x.id === t.tipo_pieza_id);
 
   const enviar = async (e: FormEvent) => {
     e.preventDefault();
@@ -82,12 +84,14 @@ function Formulario({ t, opciones, catalogos, alCerrar, alGuardar }: {
     setError('');
     setEnviando(true);
     try {
-      await api.put(`/trabajos/${t.codigo}`, {
+      const cuerpo: Record<string, unknown> = {
         ...d, usaIa,
-        implicados: implicados.filter(id => String(id) !== d.responsablePersonaId),
-        datos: Object.fromEntries(campos.map(c => [c.clave, datos[c.clave] ?? '']).filter(([, v]) => v !== '')),
-        ...(t.permisos.dirigir ? { confidencial } : { responsablePersonaId: undefined }),
-      });
+        ...(opciones ? { datos: Object.fromEntries(campos.map(c => [c.clave, datos[c.clave] ?? '']).filter(([, v]) => v !== '')) } : {}),
+        ...(t.permisos.dirigir
+          ? { confidencial, implicados: implicados.filter(id => String(id) !== d.responsablePersonaId) }
+          : { responsablePersonaId: undefined }),
+      };
+      await api.put(`/trabajos/${t.codigo}`, cuerpo);
       avisar('Cambios guardados.');
       alGuardar();
     } catch (err) {
@@ -107,6 +111,9 @@ function Formulario({ t, opciones, catalogos, alCerrar, alGuardar }: {
         <Campo etiqueta="Tipo de pieza">
           <select value={d.tipoPiezaId} onChange={cambiar('tipoPiezaId')}>
             <option value="">Sin definir</option>
+            {tipoInactivo && t.tipo_pieza_id && (
+              <option value={t.tipo_pieza_id}>{t.tipo_pieza} (inactivo)</option>
+            )}
             {catalogos?.tiposPieza.map(x => <option key={x.id} value={x.id}>{x.nombre}</option>)}
           </select>
         </Campo>
@@ -131,7 +138,9 @@ function Formulario({ t, opciones, catalogos, alCerrar, alGuardar }: {
         </Campo>
         <Campo etiqueta="Compromiso"><input type="date" value={d.fechaCompromiso} onChange={cambiar('fechaCompromiso')} /></Campo>
       </div>
-      <SelectorEquipo personas={catalogos?.responsables ?? []} responsableId={d.responsablePersonaId} elegidos={implicados} alCambiar={setImplicados} />
+      {t.permisos.dirigir && (
+        <SelectorEquipo personas={catalogos?.responsables ?? []} responsableId={d.responsablePersonaId} elegidos={implicados} alCambiar={setImplicados} />
+      )}
       <label className="check"><input type="checkbox" checked={usaIa} onChange={e => setUsaIa(e.target.checked)} />Se usa inteligencia artificial</label>
       {t.permisos.dirigir && (
         <label className="check"><input type="checkbox" checked={confidencial} onChange={e => setConfidencial(e.target.checked)} />Confidencial</label>

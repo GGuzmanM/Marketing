@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { api, esAborto, mensajeDe, type PendienteDecision } from '../services/api';
-import { verFecha, verFechaHora } from '../services/formato';
+import { urlSegura, verFecha, verFechaHora } from '../services/formato';
 import { Esqueleto, Vacio } from '../components/Campo';
 import { Icono } from '../components/Icono';
 import { Cabecera } from '../components/Cabecera';
@@ -55,6 +55,7 @@ export function Aprobaciones() {
       cargar();
     } catch (err) {
       avisar(mensajeDe(err), 'error');
+      void refrescarResumen();
       cargar();
     } finally {
       setOcupados(prev => { const next = new Set(prev); next.delete(p.version_id); return next; });
@@ -185,8 +186,8 @@ function Tarjeta({ p, children }: { p: PendienteDecision; children: ReactNode })
         </div>
       )}
       <ListaArchivos archivos={p.archivos} puedeDescargar={puedeDescargar} />
-      {p.enlace_externo && (
-        <a href={p.enlace_externo} target="_blank" rel="noopener noreferrer" className="enlace-material"><Icono nombre="externo" tamano={16} />Abrir el material</a>
+      {urlSegura(p.enlace_externo) && (
+        <a href={urlSegura(p.enlace_externo)!} target="_blank" rel="noopener noreferrer" className="enlace-material"><Icono nombre="externo" tamano={16} />Abrir el material</a>
       )}
       {p.notas && <p className="tenue" style={{ margin: 0 }}><strong>Nota del equipo:</strong> {p.notas}</p>}
       <div className="pendiente-botones">{children}</div>

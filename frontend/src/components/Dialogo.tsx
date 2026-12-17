@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useLocation } from 'react-router-dom';
+import { useCapaModal } from '../services/capas';
 import { Icono } from './Icono';
 
 interface Opciones {
@@ -20,15 +22,15 @@ interface Api {
 
 const Contexto = createContext<Api | null>(null);
 
-/** Diálogos del propio sistema con gestión segura de promesas, trampa de foco y accesibilidad. */
+/** Diálogos del propio sistema con gestión segura de promesas, pila de capas y accesibilidad. */
 export function ProveedorDialogo({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation();
   const [pedido, setPedido] = useState<Opciones | null>(null);
   const [valor, setValor] = useState('');
   const resolverRef = useRef<((valor: string | null) => void) | null>(null);
   const dialogoRef = useRef<HTMLFormElement>(null);
 
   const abrir = useCallback((o: Opciones) => new Promise<string | null>(resolver => {
-    // Si ya había un diálogo abierto, se cierra limpiamente su promesa anterior
     if (resolverRef.current) resolverRef.current(null);
     resolverRef.current = resolver;
     setValor('');
@@ -42,31 +44,12 @@ export function ProveedorDialogo({ children }: { children: ReactNode }) {
     resolver?.(resultado);
   }, []);
 
+  // Si cambia la ruta (ej. botón Atrás), cancela cualquier diálogo abierto para no dejarlo huérfano
   useEffect(() => {
-    if (!pedido) return;
-    const anterior = document.activeElement as HTMLElement | null;
-    document.body.style.overflow = 'hidden';
+    if (resolverRef.current) cerrar(null);
+  }, [pathname, cerrar]);
 
-    const tecla = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); cerrar(null); return; }
-      if (e.key === 'Tab' && dialogoRef.current) {
-        const enfocables = [...dialogoRef.current.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
-        )];
-        if (!enfocables.length) return;
-        const primero = enfocables[0];
-        const ultimo = enfocables[enfocables.length - 1];
-        if (e.shiftKey && document.activeElement === primero) { e.preventDefault(); ultimo.focus(); }
-        else if (!e.shiftKey && document.activeElement === ultimo) { e.preventDefault(); primero.focus(); }
-      }
-    };
-    window.addEventListener('keydown', tecla);
-    return () => {
-      window.removeEventListener('keydown', tecla);
-      document.body.style.overflow = '';
-      anterior?.focus?.();
-    };
-  }, [pedido, cerrar]);
+  useCapaModal(!!pedido, dialogoRef, () => cerrar(null), { bloqueante: true });
 
   const api = useMemo<Api>(() => ({
     confirmar: async o => (await abrir(o)) !== null,
@@ -85,8 +68,8 @@ export function ProveedorDialogo({ children }: { children: ReactNode }) {
     <Contexto.Provider value={api}>
       {children}
       {pedido && createPortal(
-        <div className="velo" onMouseDown={e => { if (e.target === e.currentTarget) cerrar(null); }}>
-          <form ref={dialogoRef} className="dialogo entrar" role="dialog" aria-modal="true" aria-label={pedido.titulo} onSubmit={enviar}>
+        <div className="velo velo-dialogo" onMouseDown={e => { if (e.target === e.currentTarget) cerrar(null); }}>
+          <form ref={dialogoRef} tabIndex={-1} className="dialogo entrar" role="dialog" aria-modal="true" aria-label={pedido.titulo} onSubmit={enviar}>
             <div className="dialogo-titulo">
               {pedido.peligro && <span className="punto punto-rojo" style={{ width: 32, height: 32 }}><Icono nombre="alerta" tamano={17} /></span>}
               <h2>{pedido.titulo}</h2>

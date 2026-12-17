@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { hayCapaBloqueante, useCapaModal } from '../services/capas';
 import { guardarLocal, leerLocal } from '../services/formato';
 import { useSesion } from '../services/sesion';
 import { useTema } from '../services/tema';
@@ -53,7 +54,9 @@ function describirRuta(pathname: string): { seccion: string; sub?: string } {
   if (partes.length === 1) return { seccion: base };
   const segundo = partes[1];
   if (segundo === 'nuevo' || segundo === 'registrar') return { seccion: base, sub: segundo === 'nuevo' ? 'Nuevo' : 'Registrar' };
-  return { seccion: base, sub: decodeURIComponent(segundo) };
+  let decodificado = segundo;
+  try { decodificado = decodeURIComponent(segundo); } catch { /* codificación inválida en URL */ }
+  return { seccion: base, sub: decodificado };
 }
 
 export function Layout() {
@@ -65,8 +68,11 @@ export function Layout() {
   const [paletaAbierta, setPaletaAbierta] = useState(false);
   const [masMovil, setMasMovil] = useState(false);
   const [compacto, setCompacto] = useState(() => leerLocal('mkt_menu_compacto') === '1');
+  const hojaMovilRef = useRef<HTMLDivElement>(null);
 
   const porDecidir = resumenTrabajos?.porDecidir ?? 0;
+
+  useCapaModal(masMovil, hojaMovilRef, () => setMasMovil(false));
 
   const alternarMenu = () => {
     setCompacto(c => {
@@ -76,10 +82,11 @@ export function Layout() {
     });
   };
 
-  // Atajo global Ctrl+K / Cmd+K para abrir la paleta de búsqueda rápida
+  // Atajo global Ctrl+K / Cmd+K (se pausa si hay un diálogo de confirmación o visor bloqueante encima)
   useEffect(() => {
     const alTecla = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        if (hayCapaBloqueante()) return;
         e.preventDefault();
         setPaletaAbierta(a => !a);
       }
@@ -263,7 +270,7 @@ export function Layout() {
 
       {masMovil && createPortal(
         <div className="velo velo-hoja" onMouseDown={e => { if (e.target === e.currentTarget) setMasMovil(false); }}>
-          <div className="hoja-movil entrar" role="dialog" aria-modal="true" aria-label="Más secciones">
+          <div ref={hojaMovilRef} tabIndex={-1} className="hoja-movil entrar" role="dialog" aria-modal="true" aria-label="Más secciones">
             <div className="hoja-movil-cabecera">
               <strong>Más secciones</strong>
               <button type="button" className="boton-icono" onClick={() => setMasMovil(false)} aria-label="Cerrar"><Icono nombre="x" /></button>

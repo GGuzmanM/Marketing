@@ -30,8 +30,9 @@ function enviarParte(uuid: string, desde: number, parte: Blob, alAvanzar: (envia
     const limpiar = () => senal.removeEventListener('abort', alAbortar);
 
     x.open('PUT', `/api/archivos/subidas/${uuid}?desde=${desde}`);
+    x.timeout = 120_000;
     x.setRequestHeader('Content-Type', 'application/octet-stream');
-    x.upload.onprogress = e => alAvanzar(desde + e.loaded);
+    x.upload.onprogress = e => alAvanzar(Math.min(desde + parte.size, desde + e.loaded));
     x.onload = () => {
       limpiar();
       let datos: { recibido?: number; mensaje?: string; error?: string } = {};
@@ -41,6 +42,7 @@ function enviarParte(uuid: string, desde: number, parte: Blob, alAvanzar: (envia
       rechazar(new ErrorApi(x.status, datos.mensaje ?? 'No se pudo subir el archivo.', datos.error));
     };
     x.onerror = () => { limpiar(); rechazar(new ErrorApi(0, 'Se cortó la conexión.')); };
+    x.ontimeout = () => { limpiar(); rechazar(new ErrorApi(0, 'La conexión tardó demasiado en responder.')); };
     x.onabort = () => { limpiar(); rechazar(new DOMException('Subida cancelada', 'AbortError')); };
     senal.addEventListener('abort', alAbortar, { once: true });
     x.send(parte);

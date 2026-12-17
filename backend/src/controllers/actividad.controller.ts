@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { fechaISO } from '../utils/validacion.js';
+import { fechaISO, limpiarIp } from '../utils/validacion.js';
 import * as Actividades from '../services/actividad.service.js';
 import type { Usuario } from '../services/trabajo.service.js';
 
@@ -38,7 +38,9 @@ const esquemaFiltros = z.object({
   hasta: fecha.optional(),
   persona: id.optional(),
   tipo: id.optional(),
-  estado: z.string().optional().transform(v => (v ? v.split(',').filter(Boolean) : undefined)).pipe(z.array(estado).optional()),
+  estado: z.union([z.string(), z.array(z.string())]).optional()
+    .transform(v => (v === undefined ? undefined : (Array.isArray(v) ? v : v.split(',')).flatMap(s => s.split(',')).filter(Boolean)))
+    .pipe(z.array(estado).optional()),
   trabajo: codigoTrabajo.optional(),
 });
 
@@ -47,7 +49,7 @@ const actual = (req: Request): Usuario => ({
   personaId: req.usuario!.persona_id,
   roles: req.usuario!.roles,
   permisos: req.usuario!.permisos,
-  ip: req.ip ?? null,
+  ip: limpiarIp(req.ip),
 });
 
 export async function opciones(_req: Request, res: Response) {

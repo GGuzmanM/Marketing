@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { api, esAborto, type Catalogos } from '../services/api';
+import { api, esAborto, invalidarCacheApi, type Catalogos } from '../services/api';
 import { useSesion } from '../services/sesion';
 import { ALCANCES_DELEGACION, hoyISO, verFecha, verFechaHora } from '../services/formato';
 import { Avatar, Campo, Esqueleto } from '../components/Campo';
@@ -64,6 +64,7 @@ export function UsuarioDetalle() {
     try {
       const r = await promesa as { contrasenaTemporal?: string };
       if (r?.contrasenaTemporal) setSecreto(r.contrasenaTemporal);
+      invalidarCacheApi('/catalogos');
       avisar(ok);
       cargar();
       return true;
@@ -93,7 +94,8 @@ export function UsuarioDetalle() {
             {p.usuario ? <span className="chip chip-gris"><Icono nombre="usuario" tamano={13} />{p.usuario}</span> : <span className="chip chip-gris">Sin cuenta de acceso</span>}
             {!p.activo ? <span className="chip chip-gris">Inactiva</span>
               : bloqueado ? <span className="chip chip-rojo">Bloqueada</span>
-                : p.usuario ? <span className="estado estado-cerrado">Activa</span> : null}
+                : p.usuario && !p.cuenta_activa ? <span className="chip chip-gris">Cuenta desactivada</span>
+                  : p.usuario ? <span className="estado estado-cerrado">Activa</span> : null}
           </div>
         </div>
       </header>
@@ -128,16 +130,18 @@ export function UsuarioDetalle() {
                 <dt>Último ingreso</dt><dd>{verFechaHora(p.ultimo_acceso_en)}</dd>
               </dl>
               <div className="botonera">
-                <button type="button" className="boton boton-secundario boton-chico" disabled={ocupado}
-                  onClick={async () => {
-                    const si = await confirmar({
-                      titulo: 'Reiniciar contraseña', aceptar: 'Reiniciar',
-                      texto: 'Se generará una contraseña temporal nueva y se cerrarán las sesiones abiertas de esta persona.',
-                    });
-                    if (si) void hacer(api.post(`/usuarios/${p.id}/reiniciar-contrasena`), 'Contraseña reiniciada. Sus sesiones abiertas se cerraron.');
-                  }}>
-                  Reiniciar contraseña
-                </button>
+                {!esYo && (
+                  <button type="button" className="boton boton-secundario boton-chico" disabled={ocupado}
+                    onClick={async () => {
+                      const si = await confirmar({
+                        titulo: 'Reiniciar contraseña', aceptar: 'Reiniciar',
+                        texto: 'Se generará una contraseña temporal nueva y se cerrarán las sesiones abiertas de esta persona.',
+                      });
+                      if (si) void hacer(api.post(`/usuarios/${p.id}/reiniciar-contrasena`), 'Contraseña reiniciada. Sus sesiones abiertas se cerraron.');
+                    }}>
+                    Reiniciar contraseña
+                  </button>
+                )}
                 {bloqueado && (
                   <button type="button" className="boton boton-secundario boton-chico" disabled={ocupado} onClick={() => void hacer(api.post(`/usuarios/${p.id}/desbloquear`), 'Cuenta desbloqueada.')}>
                     Desbloquear

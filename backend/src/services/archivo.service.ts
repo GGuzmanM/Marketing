@@ -15,6 +15,7 @@ import * as Tickets from './ticket.service.js';
 import { ErrorApp, invalido, noEncontrado, prohibido } from '../utils/errores.js';
 import { logger } from '../utils/logger.js';
 import { huellaToken } from '../utils/seguridad.js';
+import { hoyLima } from '../utils/validacion.js';
 import {
   CARPETA_PAPELERA, CARPETA_SUBIDAS, CARPETA_VISTAS, claseDe, conMiniatura, existe, extensionBloqueada, firmaValida, limpiar, mimeDe, partirNombre,
   probarAlmacen, raizAlmacen, rutaAbsoluta, sha256, type EstadoAlmacen,
@@ -240,11 +241,12 @@ export async function estadoSubida(u: Usuario, uuid: string) {
  * Agrega una parte al final. `desde` es cuánto cree el navegador que ya llegó: si no coincide
  * (se cortó la red a media parte), se le responde con lo recibido y continúa desde ahí.
  */
-export async function recibirParte(u: Usuario, uuid: string, desde: number, flujo: Readable) {
-  const { a, parte } = await subidaPropia(u, uuid);
+export async function recibirParte(u: Usuario, uuidCrudo: string, desde: number, flujo: Readable) {
+  const uuid = uuidCrudo.toLowerCase();
   if (recibiendo.has(uuid)) throw conflicto('Ya se está recibiendo otra parte de este archivo.', 'ocupado');
   recibiendo.add(uuid);
   try {
+    const { a, parte } = await subidaPropia(u, uuid);
     const actual = await tamanoEnDisco(parte);
     if (desde !== actual) return { ok: false as const, recibido: actual };
     const restante = a.tamano_bytes - actual;
@@ -299,7 +301,8 @@ export async function recibirParte(u: Usuario, uuid: string, desde: number, fluj
   }
 }
 
-export async function cancelarSubida(u: Usuario, uuid: string) {
+export async function cancelarSubida(u: Usuario, uuidCrudo: string) {
+  const uuid = uuidCrudo.toLowerCase();
   if (recibiendo.has(uuid)) throw conflicto('Hay una parte en curso para este archivo. Intente nuevamente en un segundo.', 'ocupado');
   recibiendo.add(uuid);
   try {
@@ -316,7 +319,8 @@ export async function cancelarSubida(u: Usuario, uuid: string) {
 }
 
 /** Comprueba que llegó completo, lo mueve a su carpeta definitiva y lo adjunta a su destino. */
-export async function terminarSubida(u: Usuario, uuid: string) {
+export async function terminarSubida(u: Usuario, uuidCrudo: string) {
+  const uuid = uuidCrudo.toLowerCase();
   if (recibiendo.has(uuid)) throw conflicto('Aún se está recibiendo una parte de este archivo.', 'ocupado');
   recibiendo.add(uuid);
   try {
@@ -544,7 +548,7 @@ export async function limpiarSubidasAbandonadas() {
   // Evidencias que nunca se unieron a una decisión: a la papelera, para que no queden sueltas en la carpeta
   for (const a of await A.evidenciasSueltas(bd(), 48)) {
     const { raiz } = await ubicacionDe(a.almacen_id);
-    const papelera = `${CARPETA_PAPELERA}/${new Date().toISOString().slice(0, 7)}/${a.uuid}_${path.basename(a.ruta_relativa)}`;
+    const papelera = `${CARPETA_PAPELERA}/${hoyLima().slice(0, 7)}/${a.uuid}_${path.basename(a.ruta_relativa)}`;
     try {
       await fs.mkdir(path.dirname(rutaAbsoluta(raiz, papelera)), { recursive: true });
       if (await existe(rutaAbsoluta(raiz, a.ruta_relativa))) await fs.rename(rutaAbsoluta(raiz, a.ruta_relativa), rutaAbsoluta(raiz, papelera));
@@ -634,7 +638,7 @@ export async function eliminar(u: Usuario, uuid: string) {
         await A.desvincularTicket(c, a.id);
       }
 
-      const mes = new Date().toISOString().slice(0, 7);
+      const mes = hoyLima().slice(0, 7);
       const papelera = `${CARPETA_PAPELERA}/${mes}/${a.uuid}_${path.basename(a.ruta_relativa)}`;
       const origen = rutaAbsoluta(raiz, a.ruta_relativa);
       const destino = rutaAbsoluta(raiz, papelera);

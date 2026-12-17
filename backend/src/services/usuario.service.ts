@@ -7,6 +7,7 @@ import * as Sesion from '../models/sesion.model.js';
 import * as Evento from '../models/eventoSeguridad.model.js';
 import { ErrorApp, invalido, noEncontrado } from '../utils/errores.js';
 import { contrasenaTemporal, hashContrasena } from '../utils/seguridad.js';
+import { hoyLima } from '../utils/validacion.js';
 
 export interface DatosUsuarioNuevo {
   usuario: string;
@@ -135,6 +136,7 @@ async function protegerUltimoAdmin(c: Consulta, asignacionId: number | null, usu
 export function cambiarEstadoCuenta(a: Admin, personaId: number, activo: boolean, motivo: string | null) {
   return conContexto(ctx(a, motivo), async c => {
     const p = await exigirCuenta(c, personaId);
+    if (activo && !p.activo) throw invalido('No se puede activar la cuenta de una persona inactiva. Active primero su ficha.');
     if (!activo) {
       if (p.usuario_id === a.id) throw invalido('No puede desactivar su propia cuenta.');
       await protegerUltimoAdmin(c, null, p.usuario_id);
@@ -147,9 +149,10 @@ export function cambiarEstadoCuenta(a: Admin, personaId: number, activo: boolean
 export function asignarRol(
   a: Admin, personaId: number, d: { rol: string; desde: string | null; hasta: string | null; motivo: string | null },
 ) {
-  if (d.hasta && d.desde && d.hasta < d.desde) throw invalido('La fecha final no puede ser anterior a la inicial.');
+  if (d.hasta && d.hasta < (d.desde ?? hoyLima())) throw invalido('La fecha final no puede ser anterior a la inicial.');
   return conContexto(ctx(a, d.motivo), async c => {
     const p = await exigirCuenta(c, personaId);
+    await c.query('select 1 from seg.usuario where id = $1 for update', [p.usuario_id]);
     if (await Rol.tieneSolapamiento(c, p.usuario_id, d.rol, d.desde, d.hasta)) {
       throw new ErrorApp(409, 'Esta persona ya tiene ese rol asignado en esas fechas.', 'duplicado');
     }
@@ -184,6 +187,7 @@ export async function reiniciarContrasena(a: Admin, personaId: number) {
   const hash = await hashContrasena(temporal);
   return conContexto(ctx(a, 'Reinicio de contraseña'), async c => {
     const p = await exigirCuenta(c, personaId);
+    if (p.usuario_id === a.id) throw invalido('Use "Cambiar contraseña" para cambiar su propia contraseña.');
     await Usuario.cambiarContrasena(c, p.usuario_id, hash, true);
     await Usuario.desbloquear(c, p.usuario_id);
     await Sesion.revocarOtras(c, p.usuario_id, null);
@@ -216,7 +220,7 @@ export function crearDelegacion(
   d: { titularId: number; delegadoId: number; alcance: 'todo' | 'tickets' | 'piezas'; desde: string | null; hasta: string | null; motivo: string | null },
 ) {
   if (d.titularId === d.delegadoId) throw invalido('Quien delega y quien recibe deben ser personas distintas.');
-  if (d.hasta && d.desde && d.hasta < d.desde) throw invalido('La fecha final no puede ser anterior a la inicial.');
+  if (d.hasta && d.hasta < (d.desde ?? hoyLima())) throw invalido('La fecha final no puede ser anterior a la inicial.');
   return conContexto(ctx(a, d.motivo), async c => {
     const [t, g] = [await exigirPersona(c, d.titularId), await exigirPersona(c, d.delegadoId)];
     if (!t.activo || !g.activo) throw invalido('Ambas personas deben estar activas.');

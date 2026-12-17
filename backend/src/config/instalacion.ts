@@ -38,14 +38,5 @@ export async function instalarBaseDatos(db: BaseDatos, log: (m: string) => void 
     }
   };
 
-  if (db.tipo === 'postgres') {
-    await db.query('select pg_advisory_lock($1)', [LOCK_MIGRACION]);
-    try {
-      await ejecutar();
-    } finally {
-      await db.query('select pg_advisory_unlock($1)', [LOCK_MIGRACION]).catch(() => {});
-    }
-  } else {
-    await ejecutar();
-  }
+  await db.conBloqueo(LOCK_MIGRACION, ejecutar);
 }

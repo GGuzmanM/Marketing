@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, esAborto, type TrabajoResumen } from '../services/api';
+import { hayCapaAbierta } from '../services/capas';
 import { ESTADOS_TRABAJO, ESTADOS_VERSION, guardarLocal, hoyISO, leerLocal, verFecha, verFechaHora } from '../services/formato';
 import { Equipo, Esqueleto, EstadoEtiqueta, Plazo, Vacio, nombresEquipo } from '../components/Campo';
 import { Cabecera, Resumen, contar } from '../components/Cabecera';
@@ -35,7 +36,8 @@ export function Trabajos() {
   const { puede } = useSesion();
   const navegar = useNavigate();
   const [params, setParams] = useSearchParams();
-  const vista = params.get('vista') ?? leerLocal('mkt_vista_trabajos') ?? 'tablero';
+  const vistaCruda = params.get('vista') ?? leerLocal('mkt_vista_trabajos') ?? 'tablero';
+  const vista = vistaCruda === 'lista' || vistaCruda === 'guiones' ? vistaCruda : 'tablero';
   const filtro = FILTROS.find(f => f.clave === params.get('ver')) ?? FILTROS[0];
   const mias = params.get('mias') === '1';
   const rapido = params.get('rapido') ?? '';
@@ -50,9 +52,10 @@ export function Trabajos() {
 
   useEffect(() => {
     const alTecla = (e: KeyboardEvent) => {
-      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || hayCapaAbierta()) return;
+      const objetivo = e.target as HTMLElement | null;
+      const tag = objetivo?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || objetivo?.isContentEditable) return;
       e.preventDefault();
       buscadorRef.current?.focus();
     };
@@ -140,7 +143,12 @@ export function Trabajos() {
             {vista === 'lista' && (
               <div className="pestanas" role="tablist" aria-label="Estado">
                 {FILTROS.map(f => (
-                  <button key={f.clave} type="button" role="tab" aria-selected={f === filtro} className={f === filtro ? 'activa' : ''} onClick={() => cambiar('ver', f.clave)}>
+                  <button key={f.clave} type="button" role="tab" aria-selected={f === filtro} className={f === filtro ? 'activa' : ''}
+                    onClick={() => setParams(p => {
+                      p.set('ver', f.clave);
+                      if (f.clave === 'terminados' || f.clave === 'detenidos') p.delete('rapido');
+                      return p;
+                    }, { replace: true })}>
                     {f.texto}
                   </button>
                 ))}
@@ -162,17 +170,17 @@ export function Trabajos() {
 
         {vista !== 'guiones' && (urgentes > 0 || atrasados > 0 || porCorregir > 0 || rapido) && (
           <div className="filtros-rapidos" role="group" aria-label="Filtros rápidos">
-            {urgentes > 0 && (
+            {(urgentes > 0 || rapido === 'urgentes') && (
               <button type="button" className={`filtro-chip tono-rojo ${rapido === 'urgentes' ? 'activa' : ''}`} onClick={() => alternarRapido('urgentes')}>
                 Urgentes <span className="cuenta">{urgentes}</span>
               </button>
             )}
-            {atrasados > 0 && (
+            {(atrasados > 0 || rapido === 'atrasados') && (
               <button type="button" className={`filtro-chip tono-ambar ${rapido === 'atrasados' ? 'activa' : ''}`} onClick={() => alternarRapido('atrasados')}>
                 Atrasados <span className="cuenta">{atrasados}</span>
               </button>
             )}
-            {porCorregir > 0 && (
+            {(porCorregir > 0 || rapido === 'corregir') && (
               <button type="button" className={`filtro-chip tono-rojo ${rapido === 'corregir' ? 'activa' : ''}`} onClick={() => alternarRapido('corregir')}>
                 Por corregir <span className="cuenta">{porCorregir}</span>
               </button>

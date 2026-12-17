@@ -14,6 +14,8 @@ export interface Consulta {
 export interface BaseDatos extends Consulta {
   readonly tipo: 'postgres' | 'local';
   transaccion<T>(fn: (c: Consulta) => Promise<T>): Promise<T>;
+  /** Ejecuta una operación bajo un bloqueo consultivo de sesión en una conexión fija. */
+  conBloqueo<T>(llave: number, fn: () => Promise<T>): Promise<T>;
   cerrar(): Promise<void>;
 }
 
@@ -61,6 +63,23 @@ async function conectarPostgres(url: string): Promise<BaseDatos> {
         cliente.release(errorRollback ? true : undefined);
       }
     },
+    async conBloqueo(llave, fn) {
+      const cliente = await pool.connect();
+      let errorUnlock: unknown = null;
+      try {
+        await cliente.query('select pg_advisory_lock($1)', [llave]);
+        return await fn();
+      } finally {
+        try {
+          await cliente.query('select pg_advisory_unlock($1)', [llave]);
+        } catch (err) {
+          errorUnlock = err;
+          logger.error('Error al liberar pg_advisory_unlock', { llave, err });
+        } finally {
+          cliente.release(errorUnlock ? true : undefined);
+        }
+      }
+    },
     cerrar: () => pool.end(),
   };
 }
@@ -85,6 +104,7 @@ async function conectarLocal(dir: string): Promise<BaseDatos> {
       query: (sql, params) => tx.query(sql, params as any[]) as any,
       exec: async sql => { await tx.exec(sql); },
     })),
+    conBloqueo: (_llave, fn) => fn(),
     cerrar: () => db.close(),
   };
 }

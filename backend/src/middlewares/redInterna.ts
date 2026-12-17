@@ -1,4 +1,4 @@
-import { BlockList, isIPv4 } from 'node:net';
+import { BlockList, isIPv4, isIPv6 } from 'node:net';
 import type { NextFunction, Request, Response } from 'express';
 import { bd } from '../config/db.js';
 import { env } from '../config/env.js';
@@ -29,9 +29,11 @@ export function crearLista(rangos: string[]) {
 export function ipPermitida(bl: BlockList | null, ip: string | undefined) {
   if (!bl) return true;
   if (!ip) return false;
-  const v4 = ip.startsWith('::ffff:') ? ip.slice(7) : ip;
+  const v4 = ip.replace(/^::ffff:/i, '');
   const sinZona = v4.replace(/%.*$/, '');
-  return isIPv4(sinZona) ? bl.check(sinZona, 'ipv4') : bl.check(sinZona, 'ipv6');
+  if (isIPv4(sinZona)) return bl.check(sinZona, 'ipv4');
+  if (isIPv6(sinZona)) return bl.check(sinZona, 'ipv6');
+  return false;
 }
 
 export function soloRedInterna(req: Request, _res: Response, next: NextFunction) {

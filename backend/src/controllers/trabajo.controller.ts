@@ -71,7 +71,7 @@ const esquemaTerminar = z.object({
     canalId: z.coerce.number({ error: 'Elija el canal.' }).int().positive('Elija el canal.'),
     fecha,
     enlace: opcional(enlace),
-    cantidad: opcional(z.coerce.number().int().positive()),
+    cantidad: opcional(z.coerce.number().int().positive('La cantidad debe ser mayor que cero.')),
     sedeId: opcional(id),
     notas: opcional(z.string().trim().max(1000)),
   }).optional(),

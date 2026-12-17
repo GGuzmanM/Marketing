@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, esAborto, type Catalogos, type TicketDetalle, type TrabajoResumen } from '../services/api';
 import { useSesion } from '../services/sesion';
@@ -33,15 +33,19 @@ export function SolicitudDetalle() {
   const { puede, usuario } = useSesion();
   const veTrabajos = puede('trabajo.ver');
   const [trabajos, setTrabajos] = useState<TrabajoResumen[]>([]);
+  const ctrlRef = useRef<AbortController | null>(null);
 
-  const cargar = useCallback((signal?: AbortSignal) => {
+  const cargar = useCallback(() => {
+    ctrlRef.current?.abort();
+    const ctrl = new AbortController();
+    ctrlRef.current = ctrl;
     setError('');
-    api.get<TicketDetalle>(`/tickets/${codigo}`, signal)
-      .then(setT)
+    api.get<TicketDetalle>(`/tickets/${codigo}`, ctrl.signal)
+      .then(d => { if (!ctrl.signal.aborted) setT(d); })
       .catch(e => { if (!esAborto(e)) setError(e.message); });
     if (veTrabajos) {
-      api.get<{ trabajos: TrabajoResumen[] }>(`/trabajos?ticket=${codigo}`, signal)
-        .then(r => setTrabajos(r.trabajos))
+      api.get<{ trabajos: TrabajoResumen[] }>(`/trabajos?ticket=${codigo}`, ctrl.signal)
+        .then(r => { if (!ctrl.signal.aborted) setTrabajos(r.trabajos); })
         .catch(e => { if (!esAborto(e)) setTrabajos([]); });
     }
   }, [codigo, veTrabajos]);
@@ -50,9 +54,8 @@ export function SolicitudDetalle() {
     setT(null);
     setTrabajos([]);
     setError('');
-    const ctrl = new AbortController();
-    cargar(ctrl.signal);
-    return () => ctrl.abort();
+    cargar();
+    return () => { ctrlRef.current?.abort(); };
   }, [cargar]);
   useEffect(() => {
     const ctrl = new AbortController();

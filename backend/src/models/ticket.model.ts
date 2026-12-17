@@ -209,6 +209,7 @@ export async function delegacionVigente(c: Consulta, personaId: number) {
         and d.vigente_desde <= current_date and (d.vigente_hasta is null or d.vigente_hasta >= current_date)
         and exists (select 1 from rep.v_permisos_vigentes v
                      where v.persona_id = d.titular_persona_id and v.permiso = 'ticket.aprobar')
+      order by d.id
       limit 1`,
     [personaId],
   );

@@ -116,10 +116,13 @@ async function preparar(c: Consulta, u: Usuario, d: Entrada, anterior: A.Activid
   const tipo = await A.tipo(c, d.tipoActividadId);
   if (!tipo && anterior?.tipo_actividad_id !== d.tipoActividadId) throw invalido('Elija el tipo de actividad.');
 
-  // Quién la lleva: uno mismo, salvo que quien dirige la registre a nombre de otra persona
+  // Quién la lleva: uno mismo, salvo que quien dirige la registre o reasigne a nombre de otra persona
   const responsable = d.responsablePersonaId ?? anterior?.responsable_persona_id ?? u.personaId;
-  if (responsable !== u.personaId && responsable !== anterior?.responsable_persona_id) {
-    if (!dirige(u)) throw prohibido('Solo quien dirige el equipo puede registrar una actividad a nombre de otra persona. Agréguela como participante.');
+  const cambiaResponsable = anterior
+    ? responsable !== anterior.responsable_persona_id
+    : responsable !== u.personaId;
+  if (cambiaResponsable) {
+    if (!dirige(u)) throw prohibido('Solo quien dirige el equipo puede registrar o reasignar una actividad a nombre de otra persona. Agréguela como participante.');
     if (!(await Catalogo.esPersonaDeMarketing(c, responsable))) throw invalido('El responsable debe ser una persona activa de Marketing.');
   }
 
@@ -162,6 +165,11 @@ async function preparar(c: Consulta, u: Usuario, d: Entrada, anterior: A.Activid
       const { t } = await Trabajos.cargar(c, u, d.trabajoCodigo);
       trabajoId = t.id;
       if (t.confidencial) confidencial = true;
+    }
+  }
+  if (anterior?.confidencial && !confidencial) {
+    if (!dirige(u) || !u.permisos.includes('confidencial.ver')) {
+      throw prohibido('Solo quien coordina con acceso a confidenciales puede quitar la marca de confidencial.');
     }
   }
 
@@ -219,8 +227,15 @@ export async function editar(u: Usuario, id: number, d: Entrada) {
       throw new ErrorApp(409, 'Esta actividad es de hace más de una semana. Pídale a quien dirige el equipo que la corrija.', 'estado');
     }
     const datos = await preparar(c, u, d, anterior);
+    const existentes = equipo.map(p => p.persona_id);
+    const pedidosSinResp = [...new Set(d.participantes)].filter(p => p !== datos.responsablePersonaId).sort((a, b) => a - b);
+    const existentesOrden = [...existentes].filter(p => p !== datos.responsablePersonaId).sort((a, b) => a - b);
+    const cambiaEquipo = pedidosSinResp.length !== existentesOrden.length || pedidosSinResp.some((p, i) => p !== existentesOrden[i]);
+    if (anterior.confidencial && cambiaEquipo && !dirige(u) && anterior.responsable_persona_id !== u.personaId) {
+      throw prohibido('Solo el responsable o quien dirige puede cambiar participantes de una actividad confidencial.');
+    }
     await A.actualizar(c, id, datos);
-    await fijarEquipo(c, id, datos.responsablePersonaId, d.participantes, equipo.map(p => p.persona_id));
+    await fijarEquipo(c, id, datos.responsablePersonaId, d.participantes, existentes);
     return unaVista(c, u, id);
   });
 }

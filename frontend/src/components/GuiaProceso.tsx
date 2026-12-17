@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { copiarTexto } from '../services/formato';
 import { useAvisos } from './Avisos';
 import { Icono, type NombreIcono } from './Icono';
@@ -130,8 +130,8 @@ export function GuiaTrabajo({ estado, etapaActual, tieneRevision }: {
     };
   } else if (estado === 'aprobado') {
     info = {
-      titulo: 'Todas las etapas aprobadas',
-      texto: 'Siguiente paso: registrar la publicación o entrega final para completar el ciclo.',
+      titulo: 'Trabajo aprobado y cerrado',
+      texto: 'Todas las etapas fueron aprobadas. Las versiones y archivos finales quedan guardados en el historial.',
       tono: 'verde',
       icono: 'check',
     };
@@ -167,13 +167,17 @@ export function GuiaTrabajo({ estado, etapaActual, tieneRevision }: {
 export function CodigoCopiable({ codigo }: { codigo: string }) {
   const avisar = useAvisos();
   const [copiado, setCopiado] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => () => { if (timerRef.current !== null) window.clearTimeout(timerRef.current); }, []);
 
   const copiar = async () => {
     const ok = await copiarTexto(codigo);
     if (ok) {
       setCopiado(true);
       avisar(`Código ${codigo} copiado.`);
-      setTimeout(() => setCopiado(false), 1800);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setCopiado(false), 1800);
     } else {
       avisar('No se pudo copiar automáticamente.', 'alerta');
     }

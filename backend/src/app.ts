@@ -38,10 +38,17 @@ function verificarOrigen(req: Request, _res: Response, next: NextFunction) {
 
   const origenHost = origenUrl.host.toLowerCase();
   const origenHostname = origenUrl.hostname.toLowerCase();
-  const hostActual = (req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim().toLowerCase();
+  const forwardedHost = env.trustProxy > 0
+    ? (req.get('x-forwarded-host') ?? '').split(',')[0].trim().toLowerCase()
+    : '';
+  const hostActual = forwardedHost || (req.get('host') ?? '').split(',')[0].trim().toLowerCase();
   const hostPublico = urlPublica?.host.toLowerCase() ?? '';
 
-  if (!hostActual || origenHost === hostActual || (hostPublico && origenHost === hostPublico)) {
+  if (!hostActual) {
+    logger.warn('Solicitud rechazada por falta de cabecera Host', { reqId: req.id, origin, ruta: req.originalUrl });
+    throw prohibido('Origen de solicitud no permitido.');
+  }
+  if (origenHost === hostActual || (hostPublico && origenHost === hostPublico)) {
     return next();
   }
 
@@ -106,7 +113,7 @@ export function crearApp() {
   app.use('/api', verificarOrigen);
   // El carácter nulo no se puede guardar en la base: se rechaza antes de llegar a ella
   app.use('/api', (req, _res, next) => {
-    if (traeNulo(req.body) || traeNulo(req.query) || traeNulo(req.params)) {
+    if (req.path.includes('\u0000') || traeNulo(req.body) || traeNulo(req.query)) {
       throw invalido('El texto enviado contiene caracteres no permitidos.');
     }
     next();

@@ -9,6 +9,12 @@ import { Cabecera } from '../components/Cabecera';
 import { useAvisos } from '../components/Avisos';
 import { useDialogo } from '../components/Dialogo';
 
+const fechaValida = (v: string | null): v is string => {
+  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T12:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+};
+
 const sumarDias = (fecha: string, dias: number) => {
   const d = new Date(`${fecha}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + dias);
@@ -34,7 +40,8 @@ const donde = (a: ActividadVista) => a.sede ?? a.lugar ?? a.lugar_texto;
 export function Actividades() {
   const { usuario } = useSesion();
   const [params, setParams] = useSearchParams();
-  const semana = lunesDe(/^\d{4}-\d{2}-\d{2}$/.test(params.get('semana') ?? '') ? params.get('semana')! : hoyISO());
+  const semanaParam = params.get('semana');
+  const semana = lunesDe(fechaValida(semanaParam) ? semanaParam : hoyISO());
   const persona = params.get('persona') ?? '';
   const tipo = params.get('tipo') ?? '';
   const [datos, setDatos] = useState<SemanaActividades | null>(null);
@@ -103,12 +110,12 @@ export function Actividades() {
             {!esEstaSemana && <button type="button" className="boton boton-chico boton-secundario" onClick={() => cambiar('semana', '')}>Esta semana</button>}
           </div>
           <div className="botonera">
-            <select aria-label="De quién" value={persona} onChange={e => cambiar('persona', e.target.value)} style={{ width: 'auto' }}>
+            <select aria-label="De quién" value={persona} onChange={e => cambiar('persona', e.target.value)} style={{ width: 'auto', maxWidth: '100%' }}>
               <option value="">Todo el equipo</option>
               <option value="yo">Mis actividades</option>
               {catalogos?.responsables?.filter(p => p.id !== usuario?.persona_id).map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
             </select>
-            <select aria-label="Tipo de actividad" value={tipo} onChange={e => cambiar('tipo', e.target.value)} style={{ width: 'auto' }}>
+            <select aria-label="Tipo de actividad" value={tipo} onChange={e => cambiar('tipo', e.target.value)} style={{ width: 'auto', maxWidth: '100%' }}>
               <option value="">Todos los tipos</option>
               {opciones?.tipos.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
             </select>
@@ -129,7 +136,7 @@ export function Actividades() {
                   <header className="dia-cabecera">
                     <span><strong>{diaCorto.format(new Date(`${dia}T12:00:00Z`)).replace('.', '')}</strong> {Number(dia.slice(8))}</span>
                     {datos.puedeRegistrar && (
-                      <button type="button" className="boton-icono" onClick={() => setAbierta({ actividad: null, fecha: dia })}
+                      <button type="button" className="boton-icono" onClick={() => { setAbierta({ actividad: null, fecha: dia }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
                         title={`Agregar el ${verFecha(dia)}`} aria-label={`Agregar actividad el ${verFecha(dia)}`}><Icono nombre="mas" tamano={16} /></button>
                     )}
                   </header>

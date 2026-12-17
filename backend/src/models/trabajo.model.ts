@@ -67,7 +67,7 @@ export async function plantillas(c: Consulta, soloActivas = true) {
   const p = await c.query<{ id: number; codigo: string; nombre: string; area_id: number; area: string; grupos_pieza: string[]; descripcion: string | null; activo: boolean }>(
     `select p.id, p.codigo, p.nombre, p.area_id, a.nombre as area, p.grupos_pieza, p.descripcion, p.activo
        from flujo.plantilla p join cat.area a on a.id = p.area_id
-      where (not $1::boolean or p.activo) order by a.orden, p.nombre`,
+      where (not $1::boolean or (p.activo and a.activo)) order by a.orden, p.nombre`,
     [soloActivas],
   );
   const e = await c.query<PlantillaEtapa>(
@@ -417,7 +417,8 @@ export async function delegacionesPiezas(c: Consulta, personaId: number) {
             coalesce((select array_agg(distinct v.rol) from rep.v_permisos_vigentes v where v.persona_id = d.titular_persona_id), '{}') as roles
        from seg.delegacion d join seg.persona p on p.id = d.titular_persona_id and p.activo
       where d.delegado_persona_id = $1 and d.activo and d.alcance in ('todo','piezas')
-        and d.vigente_desde <= current_date and (d.vigente_hasta is null or d.vigente_hasta >= current_date)`,
+        and d.vigente_desde <= current_date and (d.vigente_hasta is null or d.vigente_hasta >= current_date)
+      order by d.id`,
     [personaId],
   );
   return rows;

@@ -142,7 +142,7 @@ async function sinTrabajosAbiertos(c: Consulta, ticketId: number, para: string) 
 async function validarPersona(c: Consulta, personaId: number) {
   const r = await c.query(
     `select 1 from seg.persona p join cat.area a on a.id = p.area_id
-      where p.id = $1 and p.activo and a.es_marketing`, [personaId]);
+      where p.id = $1 and p.activo and a.es_marketing and a.activo`, [personaId]);
   if (!r.rows.length) throw invalido('El responsable debe ser una persona activa de Marketing.');
 }
 
@@ -161,9 +161,9 @@ export async function consultarPublico(codigo: string) {
     estado: t.estado,
     estadoNombre: ESTADOS[t.estado],
     atiende: t.area_destino,
-    mensaje: t.estado === 'requiere_info' ? await Ticket.ultimoMotivo(db, t.id, 'requiere_info') : null,
-    // Por qué no se atenderá: el solicitante tiene que poder leerlo (sin el nombre de quien decidió)
-    motivoCierre: t.estado === 'rechazado' || t.estado === 'cancelado'
+    mensaje: !t.confidencial && t.estado === 'requiere_info' ? await Ticket.ultimoMotivo(db, t.id, 'requiere_info') : null,
+    // Por qué no se atenderá: el solicitante tiene que poder leerlo (sin exponer confidenciales ni nombre de quien decidió)
+    motivoCierre: !t.confidencial && (t.estado === 'rechazado' || t.estado === 'cancelado')
       ? (await Ticket.ultimoMotivo(db, t.id, t.estado))?.replace(/\s*\(por delegación de [^)]*\)$/, '') || null
       : null,
     resultado: t.resultado_cierre,
@@ -232,13 +232,15 @@ const REGLAS: Record<Accion, Regla> = {
   cancelar: { desde: ABIERTOS, quien: ['aprobador', 'ticket.cerrar'] },
 };
 
-function permitido(u: UsuarioActual, t: Ticket.TicketDetalle, accion: Accion, porDelegacion: boolean) {
-  const regla = REGLAS[accion];
-  if (!regla.desde.includes(t.estado)) return false;
-  return regla.quien.some(q =>
+function puedeRol(u: UsuarioActual, t: Ticket.TicketDetalle, accion: Accion, porDelegacion: boolean) {
+  return REGLAS[accion].quien.some(q =>
     q === 'aprobador' ? u.permisos.includes('ticket.aprobar') || porDelegacion
       : q === 'responsable' ? t.asignado_persona_id === u.personaId
         : u.permisos.includes(q));
+}
+
+function permitido(u: UsuarioActual, t: Ticket.TicketDetalle, accion: Accion, porDelegacion: boolean) {
+  return REGLAS[accion].desde.includes(t.estado) && puedeRol(u, t, accion, porDelegacion);
 }
 
 function accionesDisponibles(u: UsuarioActual, t: Ticket.TicketDetalle, porDelegacion: boolean) {
@@ -271,10 +273,11 @@ export async function ejecutarAccion(u: UsuarioActual, codigo: string, accion: A
     if (!t || !puedeVer(u, t)) throw noEncontrado('No existe una solicitud con ese código.');
     const delegacion = await Ticket.delegacionVigente(c, u.personaId);
     const porDelegacion = !u.permisos.includes('ticket.aprobar') && !!delegacion;
+    // Verifica autorización de rol antes de revelar el estado actual de la solicitud
+    if (!puedeRol(u, t, accion, !!delegacion)) throw prohibido();
     if (!REGLAS[accion].desde.includes(t.estado)) {
       throw new ErrorApp(409, `No se puede hacer esto con una solicitud en estado "${ESTADOS[t.estado]}".`, 'estado');
     }
-    if (!permitido(u, t, accion, !!delegacion)) throw prohibido();
 
     const { cambios, motivo } = await calcularCambios(c, u, t, accion, d);
     const nota = porDelegacion && ['aprobar', 'rechazar', 'cancelar'].includes(accion)
@@ -336,6 +339,15 @@ async function calcularCambios(c: Consulta, u: UsuarioActual, t: Ticket.TicketDe
       };
     }
     case 'asignar': {
+      if (d.areaDestinoId === null && ['aprobado', 'en_produccion', 'por_validar'].includes(t.estado)) {
+        throw invalido('No se puede quitar el área destino en una solicitud ya aprobada.');
+      }
+      if (d.asignadoPersonaId === null && ['en_produccion', 'por_validar'].includes(t.estado)) {
+        throw invalido('No se puede quitar el responsable mientras la solicitud está en producción o por validar.');
+      }
+      if (d.confidencial === false && t.confidencial && !u.permisos.includes('confidencial.ver')) {
+        throw prohibido('Solo quien coordina con acceso a confidenciales puede quitar la marca de confidencial.');
+      }
       if (d.areaDestinoId) await validarAreaDestino(c, d.areaDestinoId);
       if (d.asignadoPersonaId) await validarPersona(c, d.asignadoPersonaId);
       const prioridad = d.prioridad ?? (t.prioridad as DatosAccion['prioridad']);

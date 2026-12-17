@@ -8,7 +8,9 @@ export function RutaProtegida({ permisos }: { permisos?: string[] }) {
 
   if (cargando) return <div className="cargando">Cargando…</div>;
   if (!usuario) {
-    const desde = `${ubicacion.pathname}${ubicacion.search}${ubicacion.hash}`;
+    const desde = ubicacion.pathname === '/cambiar-contrasena'
+      ? '/'
+      : `${ubicacion.pathname}${ubicacion.search}${ubicacion.hash}`;
     return <Navigate to="/ingresar" replace state={{ desde }} />;
   }
   if (usuario.debe_cambiar_contrasena && ubicacion.pathname !== '/cambiar-contrasena') {

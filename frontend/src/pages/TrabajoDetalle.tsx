@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, esAborto, mensajeDe, type Catalogos, type OpcionesTrabajo, type TrabajoDetalle as Trabajo } from '../services/api';
-import { ESTADOS_TRABAJO, verFecha, verFechaHora } from '../services/formato';
+import { ESTADOS_TRABAJO, urlSegura, verFecha, verFechaHora } from '../services/formato';
 import { Campo, Equipo, Esqueleto, EstadoEtiqueta } from '../components/Campo';
 import { CodigoCopiable, GuiaTrabajo } from '../components/GuiaProceso';
 import { Icono } from '../components/Icono';
@@ -39,8 +39,12 @@ export function TrabajoDetalle() {
     api.get<Trabajo>(`/trabajos/${codigo}`, ctrl.signal)
       .then(d => {
         if (ctrl.signal.aborted) return;
-        setT(d);
-        if (reiniciarEtapa) setElegida(null);
+        setT(prev => {
+          if (reiniciarEtapa || (prev && prev.etapa_actual_id !== d.etapa_actual_id)) {
+            setElegida(null);
+          }
+          return d;
+        });
       })
       .catch(e => { if (!esAborto(e)) setError(e.message); });
   }, [codigo]);
@@ -150,7 +154,7 @@ export function TrabajoDetalle() {
             );
           })}
         </ol>
-        <GuiaTrabajo estado={t.estado} etapaActual={t.etapas.find(e => e.id === t.etapa_actual_id)?.nombre} tieneRevision={!!t.revision} />
+        <GuiaTrabajo estado={t.estado} etapaActual={t.etapas.find(e => e.id === t.etapa_actual_id)?.nombre} tieneRevision={!!(t.revision?.puedeDecidir || t.revision?.puedeRegistrar)} />
       </section>
 
       <div className="columnas">
@@ -211,21 +215,24 @@ export function TrabajoDetalle() {
         </div>
 
         <div className="pila">
-          <DatosTrabajo t={t} opciones={opciones} catalogos={catalogos} alCambiar={() => cargar(false)} />
+          <DatosTrabajo t={t} opciones={opciones} catalogos={catalogos} alCambiar={() => { void refrescarResumen(); cargar(false); }} />
 
           {t.publicaciones.length > 0 && (
             <section className="tarjeta">
               <h2>Publicación y entrega</h2>
               <ul className="lista-simple">
-                {t.publicaciones.map(p => (
-                  <li key={p.id}>
-                    <strong>{opciones?.tiposPublicacion[p.tipo] ?? p.tipo}</strong> · {p.canal} · {verFecha(p.publicado_en)}
-                    {p.cantidad ? ` · ${p.cantidad} unidades` : ''}{p.sede ? ` · ${p.sede}` : ''}
-                    {p.enlace && <div><a href={p.enlace} target="_blank" rel="noopener noreferrer" className="enlace-material"><Icono nombre="externo" tamano={15} />Ver publicación</a></div>}
-                    {p.notas && <div className="tenue">{p.notas}</div>}
-                    {p.registrado_por && <div className="tenue" style={{ fontSize: '.8rem' }}>Lo registró {p.registrado_por}</div>}
-                  </li>
-                ))}
+                {t.publicaciones.map(p => {
+                  const enlaceSeguro = urlSegura(p.enlace);
+                  return (
+                    <li key={p.id}>
+                      <strong>{opciones?.tiposPublicacion[p.tipo] ?? p.tipo}</strong> · {p.canal} · {verFecha(p.publicado_en)}
+                      {p.cantidad ? ` · ${p.cantidad} unidades` : ''}{p.sede ? ` · ${p.sede}` : ''}
+                      {enlaceSeguro && <div><a href={enlaceSeguro} target="_blank" rel="noopener noreferrer" className="enlace-material"><Icono nombre="externo" tamano={15} />Ver publicación</a></div>}
+                      {p.notas && <div className="tenue">{p.notas}</div>}
+                      {p.registrado_por && <div className="tenue" style={{ fontSize: '.8rem' }}>Lo registró {p.registrado_por}</div>}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}

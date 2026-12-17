@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, mensajeDe, type Catalogos, type DecisionVersion, type EtapaTrabajo, type OpcionesTrabajo, type TrabajoDetalle, type VersionEtapa } from '../../services/api';
-import { CANALES_DECISION, DECISIONES, ESTADOS_ETAPA, ESTADOS_VERSION, hoyISO, verFechaHora } from '../../services/formato';
+import { hayCapaAbierta } from '../../services/capas';
+import { CANALES_DECISION, DECISIONES, ESTADOS_ETAPA, ESTADOS_VERSION, hoyISO, urlSegura, verFechaHora } from '../../services/formato';
 import { Avatar, Campo, EstadoEtiqueta } from '../Campo';
 import { Icono } from '../Icono';
 import { useAvisos } from '../Avisos';
@@ -161,7 +162,9 @@ function Editor({ t, etapa, version, opciones, catalogos, alCambiar, alCambiarSu
       if (!pub.tipo) return setError('Indique qué se hizo (publicado, impreso, entregado o instalado).');
       if (!pub.canalId) return setError('Elija el canal de publicación o entrega.');
       if (!pub.fecha) return setError('Indique la fecha en que se publicó o entregó.');
-      if (pub.cantidad && !/^\d+$/.test(pub.cantidad.trim())) return setError('La cantidad debe ser un número entero.');
+      if (pub.cantidad && (!/^\d+$/.test(pub.cantidad.trim()) || Number(pub.cantidad.trim()) < 1)) {
+        return setError('La cantidad debe ser un número entero mayor que cero.');
+      }
     }
     setOcupado('terminar');
     try {
@@ -194,7 +197,11 @@ function Editor({ t, etapa, version, opciones, catalogos, alCambiar, alCambiarSu
   guardarAtajoRef.current = () => { if (sucio && !ocupado) void alGuardar(); };
   useEffect(() => {
     const tecla = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); guardarAtajoRef.current(); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        if (hayCapaAbierta()) return;
+        e.preventDefault();
+        guardarAtajoRef.current();
+      }
     };
     window.addEventListener('keydown', tecla);
     return () => window.removeEventListener('keydown', tecla);
@@ -270,10 +277,12 @@ function Editor({ t, etapa, version, opciones, catalogos, alCambiar, alCambiarSu
         </>
       ) : <p className="aviso aviso-alerta">Solo quien registra publicaciones puede cerrar esta etapa.</p>)}
 
-      <Campo etiqueta={esPublicacion ? 'Notas' : aRevision ? 'Nota para quien revisa (opcional)' : 'Notas (opcional)'}>
-        <textarea rows={2} value={esPublicacion ? pub.notas : notas} maxLength={esPublicacion ? 1000 : 2000}
-          onChange={e => (esPublicacion ? setPub({ ...pub, notas: e.target.value }) : setNotas(e.target.value))} />
-      </Campo>
+      {(!esPublicacion || t.permisos.publicar) && (
+        <Campo etiqueta={esPublicacion ? 'Notas' : aRevision ? 'Nota para quien revisa (opcional)' : 'Notas (opcional)'}>
+          <textarea rows={2} value={esPublicacion ? pub.notas : notas} maxLength={esPublicacion ? 1000 : 2000}
+            onChange={e => (esPublicacion ? setPub({ ...pub, notas: e.target.value }) : setNotas(e.target.value))} />
+        </Campo>
+      )}
 
       <div className="acciones">
         {alOmitir && <button type="button" className="boton boton-secundario" onClick={alOmitir} disabled={!!ocupado}>Omitir etapa</button>}
@@ -309,8 +318,8 @@ function Version({ v, etapa, abierta, esFinal, puedeDescargar }: { v: VersionEta
       <div className="version-cuerpo">
         {v.contenido_texto && <pre className="guion-lectura">{v.contenido_texto}</pre>}
         <ListaArchivos archivos={v.archivos} puedeDescargar={puedeDescargar} />
-        {v.enlace_externo && (
-          <a href={v.enlace_externo} target="_blank" rel="noopener noreferrer" className="enlace-material"><Icono nombre="externo" tamano={16} />Abrir el material</a>
+        {urlSegura(v.enlace_externo) && (
+          <a href={urlSegura(v.enlace_externo)!} target="_blank" rel="noopener noreferrer" className="enlace-material"><Icono nombre="externo" tamano={16} />Abrir el material</a>
         )}
         {v.notas && <p className="tenue" style={{ margin: 0 }}><strong>Nota:</strong> {v.notas}</p>}
         {vacia && <p className="tenue" style={{ margin: 0 }}>Sin contenido registrado.</p>}

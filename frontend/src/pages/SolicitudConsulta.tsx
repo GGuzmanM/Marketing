@@ -61,18 +61,21 @@ export function SolicitudConsulta() {
   }, []);
 
   useEffect(() => {
+    setCodigo(codigoUrl);
+    setRespondida(false);
     if (codigoUrl) void buscar(codigoUrl);
+    else { setResultado(null); setError(''); }
     return () => { ctrlRef.current?.abort(); };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [codigoUrl, buscar]);
 
   const enviar = (e: FormEvent) => {
     e.preventDefault();
     const limpio = codigo.trim().toUpperCase();
     // Conserva la clave personal si el usuario está refrescando el mismo código
     const mismos = limpio === codigoUrl.trim().toUpperCase();
-    setParams(mismos && clave ? { codigo: limpio, clave } : { codigo: limpio });
     setRespondida(false);
-    void buscar(limpio);
+    if (mismos) void buscar(limpio);
+    else setParams({ codigo: limpio });
   };
 
   return (
@@ -125,11 +128,11 @@ export function SolicitudConsulta() {
               </p>
             )}
             {resultado.puedeResponder && clave && (
-              <FormularioRespuesta codigo={resultado.codigo} clave={clave}
+              <FormularioRespuesta key={`resp-${resultado.codigo}`} codigo={resultado.codigo} clave={clave}
                 alTerminar={() => { setRespondida(true); void buscar(resultado.codigo); }} />
             )}
             {resultado.puedeValidar && clave && (
-              <FormularioValidacion codigo={resultado.codigo} clave={clave} alTerminar={() => void buscar(resultado.codigo)} />
+              <FormularioValidacion key={`val-${resultado.codigo}`} codigo={resultado.codigo} clave={clave} alTerminar={() => void buscar(resultado.codigo)} />
             )}
             {resultado.puedeValidar && !clave && (
               <p className="aviso">El trabajo está listo para su revisión. Para responder, abra el enlace personal que recibió al enviar la solicitud o avise a Marketing.</p>

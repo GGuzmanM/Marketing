@@ -27,18 +27,25 @@ function aplicar() {
 }
 aplicar();
 
+const EVENTO = 'mkt:tema';
+
 export function useTema() {
   const [tema, setTema] = useState<Tema>(efectivo);
   useEffect(() => {
     const alCambiar = () => { aplicar(); setTema(efectivo()); };
     medio.addEventListener('change', alCambiar);
-    return () => medio.removeEventListener('change', alCambiar);
+    window.addEventListener(EVENTO, alCambiar);
+    return () => {
+      medio.removeEventListener('change', alCambiar);
+      window.removeEventListener(EVENTO, alCambiar);
+    };
   }, []);
   const alternar = () => {
-    const nuevo: Tema = tema === 'oscuro' ? 'claro' : 'oscuro';
+    const nuevo: Tema = efectivo() === 'oscuro' ? 'claro' : 'oscuro';
     try { localStorage.setItem(CLAVE, nuevo); } catch { /* navegación privada */ }
     aplicar();
     setTema(nuevo);
+    window.dispatchEvent(new Event(EVENTO));
   };
   return { tema, alternar };
 }

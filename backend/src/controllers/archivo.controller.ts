@@ -4,7 +4,9 @@ import * as Archivos from '../services/archivo.service.js';
 import type { Usuario } from '../services/trabajo.service.js';
 import { drenar, limpiarCabecera, limpiarIp } from '../utils/validacion.js';
 
-const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, 'Identificador no válido.');
+const uuid = z.string()
+  .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, 'Identificador no válido.')
+  .transform(v => v.toLowerCase());
 const codigoTrabajo = z.string().trim().regex(/^TR-\d{4}-\d{5}$/i, 'El código tiene la forma TR-2026-00001.');
 const codigoTicket = z.string().trim().regex(/^TK-\d{4}-\d{5}$/i, 'El código tiene la forma TK-2026-00001.');
 const id = z.coerce.number().int().positive();

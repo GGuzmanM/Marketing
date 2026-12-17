@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api, esAborto, mensajeDe, type TicketResumen } from '../services/api';
 import { useSesion } from '../services/sesion';
 import { ESTADOS, hoyISO, verFecha, verFechaHora } from '../services/formato';
@@ -300,6 +300,7 @@ interface SegmentoDona { clave: string; etiqueta: string; valor: number; color: 
 function GraficoDona({ titulo, total, etiquetaTotal, segmentos }: {
   titulo: string; total: number; etiquetaTotal: string; segmentos: SegmentoDona[];
 }) {
+  const navegar = useNavigate();
   const [activo, setActivo] = useState<string | null>(null);
   const radio = 52;
   const circunferencia = 2 * Math.PI * radio;
@@ -307,9 +308,8 @@ function GraficoDona({ titulo, total, etiquetaTotal, segmentos }: {
 
   const enfocado = segmentos.find(s => s.clave === activo) ?? null;
   const valorCentro = enfocado ? enfocado.valor : total;
-  const textoCentro = enfocado
-    ? `${enfocado.etiqueta} (${total > 0 ? Math.round((enfocado.valor / total) * 100) : 0}%)`
-    : etiquetaTotal;
+  const pctCentro = enfocado && total > 0 ? `${Math.round((enfocado.valor / total) * 100)}%` : '';
+  const textoCentro = enfocado ? enfocado.etiqueta : etiquetaTotal;
 
   return (
     <section className="tarjeta tarjeta-grafico" aria-label={titulo}>
@@ -341,6 +341,7 @@ function GraficoDona({ titulo, total, etiquetaTotal, segmentos }: {
                   strokeDashoffset={offset}
                   onMouseEnter={() => setActivo(s.clave)}
                   onMouseLeave={() => setActivo(null)}
+                  onClick={() => navegar(s.a)}
                 />
               );
             })}
@@ -348,6 +349,7 @@ function GraficoDona({ titulo, total, etiquetaTotal, segmentos }: {
           <div className="dona-centro">
             <strong>{valorCentro}</strong>
             <span>{textoCentro}</span>
+            {pctCentro && <small>{pctCentro}</small>}
           </div>
         </div>
         <div className="dona-leyenda">

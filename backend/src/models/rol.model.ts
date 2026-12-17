@@ -27,7 +27,7 @@ export interface AsignacionRol {
 export async function asignaciones(c: Consulta, usuarioId: number) {
   const { rows } = await c.query<AsignacionRol>(
     `select ur.id, r.codigo as rol, r.nombre as rol_nombre, ur.vigente_desde, ur.vigente_hasta, ur.motivo,
-            (ur.vigente_desde <= current_date and (ur.vigente_hasta is null or ur.vigente_hasta >= current_date)) as vigente
+            (r.activo and ur.vigente_desde <= current_date and (ur.vigente_hasta is null or ur.vigente_hasta >= current_date)) as vigente
        from seg.usuario_rol ur join seg.rol r on r.id = ur.rol_id
       where ur.usuario_id = $1
       order by vigente desc, ur.vigente_desde desc, ur.id desc`,
@@ -100,7 +100,7 @@ export async function contarVigentes(c: Consulta, rol: string, excluirAsignacion
   const { rows } = await c.query<{ n: number }>(
     `select count(distinct ur.usuario_id)::int as n
        from seg.usuario_rol ur
-       join seg.rol r on r.id = ur.rol_id and r.codigo = $1
+       join seg.rol r on r.id = ur.rol_id and r.codigo = $1 and r.activo
        join seg.usuario u on u.id = ur.usuario_id and u.activo
        join seg.persona p on p.id = u.persona_id and p.activo
       where ur.vigente_desde <= current_date and (ur.vigente_hasta is null or ur.vigente_hasta >= current_date)

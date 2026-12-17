@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { api, esAborto, mensajeDe, type Catalogos, type TicketDetalle, type TrabajoDetalle, type TrabajoResumen } from '../services/api';
+import { useCapaModal } from '../services/capas';
 import { ESTADOS, ESTADOS_TRABAJO, PRIORIDADES, verFecha, verFechaHora } from '../services/formato';
 import { useSesion } from '../services/sesion';
 import { AccionesTicket } from './AccionesTicket';
@@ -35,6 +36,7 @@ export function PanelRapido({ seleccion, alCerrar, alCambiar }: {
   const [error, setError] = useState('');
   const [ocupado, setOcupado] = useState(false);
   const ctrlRef = useRef<AbortController | null>(null);
+  const panelRef = useRef<HTMLElement>(null);
 
   const cargar = useCallback(() => {
     if (!seleccion) return;
@@ -65,27 +67,19 @@ export function PanelRapido({ seleccion, alCerrar, alCambiar }: {
   useEffect(() => {
     if (!seleccion) {
       setTicket(null);
+      setTrabajosTicket([]);
       setTrabajo(null);
       setError('');
       return;
     }
     setTicket(null);
+    setTrabajosTicket([]);
     setTrabajo(null);
     cargar();
     return () => { ctrlRef.current?.abort(); };
   }, [seleccion, cargar]);
 
-  // Cierre con Escape y bloqueo de scroll del fondo
-  useEffect(() => {
-    if (!seleccion) return;
-    const alTecla = (e: KeyboardEvent) => { if (e.key === 'Escape') alCerrar(); };
-    document.body.style.overflow = 'hidden';
-    window.addEventListener('keydown', alTecla);
-    return () => {
-      document.body.style.overflow = '';
-      window.removeEventListener('keydown', alTecla);
-    };
-  }, [seleccion, alCerrar]);
+  useCapaModal(!!seleccion, panelRef, alCerrar);
 
   if (!seleccion) return null;
 
@@ -111,7 +105,7 @@ export function PanelRapido({ seleccion, alCerrar, alCambiar }: {
 
   return createPortal(
     <div className="velo velo-panel" onMouseDown={e => { if (e.target === e.currentTarget) alCerrar(); }}>
-      <aside className="panel-rapido" role="dialog" aria-modal="true"
+      <aside ref={panelRef} tabIndex={-1} className="panel-rapido" role="dialog" aria-modal="true"
         aria-label={seleccion.tipo === 'ticket' ? `Vista rápida de solicitud ${seleccion.codigo}` : `Vista rápida de trabajo ${seleccion.codigo}`}>
         <header className="panel-rapido-cabecera">
           <div className="botonera" style={{ gap: '.45rem' }}>
@@ -233,9 +227,9 @@ export function PanelRapido({ seleccion, alCerrar, alCambiar }: {
                   </ol>
                 </div>
 
-                <GuiaTrabajo estado={trabajo.estado} etapaActual={etapaAct?.nombre} tieneRevision={!!trabajo.revision} />
+                <GuiaTrabajo estado={trabajo.estado} etapaActual={etapaAct?.nombre} tieneRevision={!!(trabajo.revision?.puedeDecidir || trabajo.revision?.puedeRegistrar)} />
 
-                {(trabajo.acciones.includes('iniciar') || trabajo.acciones.includes('reanudar') || !!trabajo.revision) && (
+                {(trabajo.acciones.includes('iniciar') || trabajo.acciones.includes('reanudar') || !!(trabajo.revision?.puedeDecidir || trabajo.revision?.puedeRegistrar)) && (
                   <div className="panel-rapido-acciones">
                     {trabajo.acciones.includes('iniciar') && (
                       <button type="button" className="boton" disabled={ocupado} onClick={() => void ejecutarAccionTrabajo('iniciar', 'Trabajo iniciado.')}>
@@ -247,7 +241,7 @@ export function PanelRapido({ seleccion, alCerrar, alCambiar }: {
                         {ocupado ? 'Reanudando…' : 'Reanudar trabajo'}
                       </button>
                     )}
-                    {!!trabajo.revision && (
+                    {!!(trabajo.revision?.puedeDecidir || trabajo.revision?.puedeRegistrar) && (
                       <Link to={rutaCompleta} className="boton" onClick={alCerrar}>
                         <Icono nombre="aprobar" tamano={16} />Revisar y decidir
                       </Link>

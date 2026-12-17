@@ -1,7 +1,8 @@
-import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, invalidarCacheApi } from '../services/api';
+import { useCapaModal } from '../services/capas';
 import { useSesion } from '../services/sesion';
 import { Campo, Esqueleto, Vacio } from '../components/Campo';
 import { Icono, type NombreIcono } from '../components/Icono';
@@ -359,12 +360,9 @@ function FormularioRegistro({ def, uno, fila, referencias, filas, alCerrar, alGu
   })));
   const [error, setError] = useState('');
   const [guardando, setGuardando] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
 
-  useEffect(() => {
-    const tecla = (e: KeyboardEvent) => { if (e.key === 'Escape') alCerrar(); };
-    window.addEventListener('keydown', tecla);
-    return () => window.removeEventListener('keydown', tecla);
-  }, [alCerrar]);
+  useCapaModal(true, formRef, alCerrar, { bloqueante: true });
 
   const enviar = async (e: FormEvent) => {
     e.preventDefault();
@@ -387,7 +385,7 @@ function FormularioRegistro({ def, uno, fila, referencias, filas, alCerrar, alGu
   // Se dibuja fuera de la página para que el velo cubra toda la ventana, menú incluido
   return createPortal(
     <div className="velo" onMouseDown={e => { if (e.target === e.currentTarget) alCerrar(); }}>
-      <form className="dialogo dialogo-ancho entrar" role="dialog" aria-modal="true" aria-label={fila ? `Editar ${uno}` : `Agregar ${uno}`} onSubmit={enviar}>
+      <form ref={formRef} tabIndex={-1} className="dialogo dialogo-ancho entrar" role="dialog" aria-modal="true" aria-label={fila ? `Editar ${uno}` : `Agregar ${uno}`} onSubmit={enviar}>
         <div className="dialogo-cabecera">
           <div>
             <h2>{fila ? `Editar ${uno}` : `Agregar ${uno}`}</h2>

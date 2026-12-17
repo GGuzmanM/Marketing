@@ -24,7 +24,7 @@ export async function tiposPieza(c: Consulta) {
   const { rows } = await c.query<ItemCatalogo & { grupo: string; area: string }>(
     `select t.id, t.codigo, t.nombre, t.grupo, a.codigo as area
        from cat.tipo_pieza t join cat.area a on a.id = t.area_id
-      where t.activo order by t.orden, t.nombre`,
+      where t.activo and a.activo order by t.orden, t.nombre`,
   );
   return rows;
 }
@@ -34,7 +34,7 @@ export async function responsables(c: Consulta) {
   const { rows } = await c.query<{ id: number; nombre: string; area: string }>(
     `select p.id, trim(p.nombres || ' ' || p.apellidos) as nombre, a.nombre as area
        from seg.persona p join cat.area a on a.id = p.area_id
-      where p.activo and a.es_marketing
+      where p.activo and a.es_marketing and a.activo
       order by a.orden, p.nombres, p.apellidos`,
   );
   return rows;
@@ -56,7 +56,7 @@ export async function canales(c: Consulta) {
 
 export async function esPersonaDeMarketing(c: Consulta, personaId: number) {
   const { rows } = await c.query(
-    `select 1 from seg.persona p join cat.area a on a.id = p.area_id where p.id = $1 and p.activo and a.es_marketing`,
+    `select 1 from seg.persona p join cat.area a on a.id = p.area_id where p.id = $1 and p.activo and a.es_marketing and a.activo`,
     [personaId],
   );
   return rows.length > 0;

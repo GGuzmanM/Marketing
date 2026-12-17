@@ -1,12 +1,13 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import * as Cat from '../services/catalogoAdmin.service.js';
+import { limpiarIp } from '../utils/validacion.js';
 
 const clave = z.string().regex(/^[a-z_]{2,30}$/, 'Catálogo no válido.');
 const id = z.coerce.number().int().positive();
 const cuerpo = z.record(z.string(), z.unknown());
 
-const editor = (req: Request): Cat.Editor => ({ id: req.usuario!.id, permisos: req.usuario!.permisos, ip: req.ip ?? null });
+const editor = (req: Request): Cat.Editor => ({ id: req.usuario!.id, permisos: req.usuario!.permisos, ip: limpiarIp(req.ip) });
 
 export async function definiciones(req: Request, res: Response) {
   res.json({ catalogos: await Cat.definiciones(editor(req)) });

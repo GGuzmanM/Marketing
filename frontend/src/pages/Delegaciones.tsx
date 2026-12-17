@@ -18,7 +18,7 @@ const ALCANCES = ALCANCES_DELEGACION;
 
 /** Quien aprueba puede dejar a otra persona aprobando en su lugar por un tiempo (vacaciones, viajes). */
 export function Delegaciones() {
-  const { usuario, puede } = useSesion();
+  const { usuario, puede, refrescarResumen } = useSesion();
   const esAdmin = puede('usuario.gestionar');
   const [lista, setLista] = useState<Delegacion[] | null>(null);
   const [personas, setPersonas] = useState<Opcion[]>([]);
@@ -46,8 +46,8 @@ export function Delegaciones() {
   useEffect(() => {
     const ctrl = new AbortController();
     if (esAdmin) {
-      api.get<{ personas: { id: number; nombres: string; apellidos: string; usuario: string | null; activo: boolean }[] }>('/usuarios', ctrl.signal)
-        .then(r => setPersonas(r.personas.filter(p => p.usuario && p.activo).map(p => ({ id: p.id, nombre: `${p.nombres} ${p.apellidos}`.trim() }))))
+      api.get<{ personas: { id: number; nombres: string; apellidos: string; usuario: string | null; activo: boolean; cuenta_activa: boolean | null }[] }>('/usuarios', ctrl.signal)
+        .then(r => setPersonas(r.personas.filter(p => p.usuario && p.activo && p.cuenta_activa).map(p => ({ id: p.id, nombre: `${p.nombres} ${p.apellidos}`.trim() }))))
         .catch(e => { if (!esAborto(e)) setError(e.message); });
     } else {
       api.getCacheado<Catalogos>('/catalogos', 120_000, ctrl.signal)
@@ -67,6 +67,7 @@ export function Delegaciones() {
       await api.post('/delegaciones', { ...v, titularId: esAdmin ? v.titularId : usuario!.persona_id });
       avisar('Delegación registrada.');
       setV({ ...v, delegadoId: '', motivo: '' });
+      void refrescarResumen();
       cargar();
     } catch (err) {
       setError((err as Error).message);
@@ -87,6 +88,7 @@ export function Delegaciones() {
     try {
       await api.post(`/delegaciones/${id}/anular`, { motivo });
       avisar('Delegación anulada.');
+      void refrescarResumen();
       cargar();
     } catch (err) {
       setError((err as Error).message);

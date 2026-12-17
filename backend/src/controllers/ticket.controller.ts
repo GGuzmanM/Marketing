@@ -142,8 +142,8 @@ export async function registrarInterno(req: Request, res: Response) {
 }
 
 export async function listar(req: Request, res: Response) {
-  const filtros = esquemaFiltros.parse(req.query);
-  res.json({ tickets: await Tickets.listar(actual(req), filtros), estados: Tickets.ESTADOS });
+  const f = esquemaFiltros.parse(req.query);
+  res.json({ tickets: await Tickets.listar(actual(req), { estados: f.estado, texto: f.texto, mias: f.mias }), estados: Tickets.ESTADOS });
 }
 
 export async function detalle(req: Request, res: Response) {

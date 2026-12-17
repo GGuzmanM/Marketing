@@ -215,6 +215,15 @@ describe('auditoría de seguridad, concurrencia y validaciones', () => {
     expect((await gerente.post(`/api/tickets/${tk}/acciones/rechazar`).send({ motivo: 'No procede este mes' })).status).toBe(200);
     const borrar = await coord.delete(`/api/archivos/${s}`);
     expect(borrar.status).toBe(409);
+
+    // El filtro ?estado=abiertas no debe devolver solicitudes rechazadas ni cerradas
+    const abiertas = await coord.get('/api/tickets?estado=nuevo,por_aprobar,requiere_info,aprobado,en_produccion,por_validar');
+    expect(abiertas.status).toBe(200);
+    expect(abiertas.body.tickets.some((x: { codigo: string }) => x.codigo === tk)).toBe(false);
+
+    const rechazadas = await coord.get('/api/tickets?estado=rechazado');
+    expect(rechazadas.status).toBe(200);
+    expect(rechazadas.body.tickets.some((x: { codigo: string }) => x.codigo === tk)).toBe(true);
   });
 
   it('desactivar a una persona desactiva también su cuenta y corta las delegaciones que otorgó', async () => {
@@ -254,5 +263,88 @@ describe('auditoría de seguridad, concurrencia y validaciones', () => {
 
     const boolEnOrden = await admin.post('/api/catalogos/admin/area').send({ codigo: 'TEST_A', nombre: 'Test', orden: true });
     expect(boolEnOrden.status).toBe(400);
+  });
+
+  it('impide auto-reseteo de contraseña del admin, oculta motivos confidenciales en consulta pública y bloquea X-Forwarded-Host falso', async () => {
+    const yo = await admin.get('/api/auth/yo');
+    const miPersonaId = yo.body.usuario.persona_id;
+    const autoReset = await admin.post(`/api/usuarios/${miPersonaId}/reiniciar-contrasena`);
+    expect(autoReset.status).toBe(400);
+
+    // CSRF no se puede evadir con X-Forwarded-Host vacío/coma cuando trustProxy = 0
+    const spoofComa = await coord.post('/api/tickets')
+      .set('Origin', 'http://atacante.test:9999')
+      .set('X-Forwarded-Host', ',')
+      .send({});
+    expect(spoofComa.status).toBe(403);
+
+    const spoofHost = await coord.post('/api/tickets')
+      .set('Origin', 'http://atacante.test:9999')
+      .set('X-Forwarded-Host', 'atacante.test:9999')
+      .send({});
+    expect(spoofHost.status).toBe(403);
+
+    // Ticket confidencial rechazado: la consulta pública NO debe exponer motivoCierre ni titulo
+    const tkConf = (await coord.post('/api/tickets').send({
+      origen: 'verbal', solicitanteNombre: 'Directorio', areaId: areaTI,
+      titulo: 'Proyecto ultra reservado', descripcion: 'Detalles confidenciales del proyecto secreto.', confidencial: true,
+    })).body.codigo;
+    expect((await gerente.post(`/api/tickets/${tkConf}/acciones/rechazar`).send({ motivo: 'Presupuesto confidencial Q4' })).status).toBe(200);
+    const pub = await request(app).get(`/api/publico/solicitudes/${tkConf}`);
+    expect(pub.status).toBe(200);
+    expect(pub.body.titulo).toBeNull();
+    expect(pub.body.motivoCierre).toBeNull();
+  });
+
+  it('impide a implicados alterar equipo de trabajos confidenciales y secuestrar o desclasificar actividades', async () => {
+    const extra = await crearYEntrar('extra_aud', 'Extra', 'MKT_DIS', ['practicante']);
+    const trConf = (await coord.post('/api/trabajos').send({
+      plantillaId: plantillaDis, titulo: 'Lanzamiento privado', responsablePersonaId: personaCoord,
+      confidencial: true, implicados: [personaPracti],
+    })).body.codigo;
+
+    // El practicante implicado NO puede agregar a un tercero al equipo del trabajo confidencial
+    const colar = await practi.put(`/api/trabajos/${trConf}`).send({ implicados: [personaPracti, extra.personaId] });
+    expect(colar.status).toBe(403);
+
+    // Actividad confidencial creada por coord con practi como participante
+    const opAct = (await coord.get('/api/actividades/opciones')).body;
+    const tipoAct = opAct.tipos.find((x: { requiere_lugar: boolean }) => !x.requiere_lugar) ?? opAct.tipos[0];
+    const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+    const act = (await coord.post('/api/actividades').send({
+      tipoActividadId: tipoAct.id, titulo: 'Reunión confidencial', fecha: hoy,
+      duracionMin: 30, estado: 'realizada', lugarTexto: 'Sala 1',
+      responsablePersonaId: personaCoord, participantes: [personaPracti], confidencial: true,
+    })).body;
+    expect(act.id).toBeTruthy();
+
+    // Practi NO puede apropiarse como responsable ni quitar confidencial ni agregar terceros
+    const secuestro = await practi.put(`/api/actividades/${act.id}`).send({
+      tipoActividadId: tipoAct.id, titulo: 'Reunión confidencial', fecha: hoy,
+      duracionMin: 30, estado: 'realizada', lugarTexto: 'Sala 1',
+      responsablePersonaId: personaPracti, participantes: [], confidencial: true,
+    });
+    expect(secuestro.status).toBe(403);
+
+    const desclasificar = await practi.put(`/api/actividades/${act.id}`).send({
+      tipoActividadId: tipoAct.id, titulo: 'Reunión confidencial', fecha: hoy,
+      duracionMin: 30, estado: 'realizada', lugarTexto: 'Sala 1',
+      responsablePersonaId: personaCoord, participantes: [personaPracti], confidencial: false,
+    });
+    expect(desclasificar.status).toBe(403);
+  });
+
+  it('aud.fn_auditar registra cambios solo de contraseña sin guardar el hash', async () => {
+    const u = await crearYEntrar('clave_aud', 'Clave', 'MKT_DIS', ['practicante']);
+    const c = await u.ag.post('/api/auth/cambiar-contrasena').send({ actual: DEFINITIVA, nueva: 'NuevaClave2026!' });
+    expect(c.status).toBe(200);
+    const logs = await bd().query<{ campos_cambiados: string[]; datos_despues: Record<string, unknown> }>(
+      `select campos_cambiados, datos_despues from aud.registro_cambio
+        where esquema = 'seg' and tabla = 'usuario' and registro_id = $1 and operacion = 'U'
+        order by id desc limit 1`,
+      [String(u.usuarioId)],
+    );
+    expect(logs.rows[0]?.campos_cambiados).toContain('hash_contrasena');
+    expect(logs.rows[0]?.datos_despues).not.toHaveProperty('hash_contrasena');
   });
 });
