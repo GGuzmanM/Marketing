@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, esAborto, type TicketResumen } from '../services/api';
 import { ESTADOS, PRIORIDADES, guardarLocal, hoyISO, leerLocal, verFecha, verFechaHora } from '../services/formato';
 import { Avatar, Esqueleto, EstadoEtiqueta, Plazo, Vacio } from '../components/Campo';
 import { Cabecera, Resumen, contar } from '../components/Cabecera';
 import { Icono } from '../components/Icono';
+import { PanelRapido, type SeleccionRapida } from '../components/PanelRapido';
 import { useSesion } from '../services/sesion';
 
 const ABIERTAS = 'nuevo,por_aprobar,requiere_info,aprobado,en_produccion,por_validar';
@@ -41,6 +42,22 @@ export function Solicitudes() {
   const [texto, setTexto] = useState(buscado);
   const [tickets, setTickets] = useState<TicketResumen[] | null>(null);
   const [error, setError] = useState('');
+  const [seleccion, setSeleccion] = useState<SeleccionRapida>(null);
+  const [recarga, setRecarga] = useState(0);
+  const buscadorRef = useRef<HTMLInputElement>(null);
+
+  // Atajo "/" para enfocar el buscador al instante
+  useEffect(() => {
+    const alTecla = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      e.preventDefault();
+      buscadorRef.current?.focus();
+    };
+    window.addEventListener('keydown', alTecla);
+    return () => window.removeEventListener('keydown', alTecla);
+  }, []);
 
   // Sincroniza el campo de búsqueda si la URL cambia desde fuera (ej. paleta o botón Atrás)
   useEffect(() => { setTexto(buscado); }, [buscado]);
@@ -66,7 +83,7 @@ export function Solicitudes() {
       .then(r => setTickets(r.tickets))
       .catch(e => { if (!esAborto(e)) setError(e.message); });
     return () => ctrl.abort();
-  }, [vista, filtro.estados, buscado, mias]);
+  }, [vista, filtro.estados, buscado, mias, recarga]);
 
   const elegirVista = (v: string) => {
     guardarLocal('mkt_vista_solicitudes', v);
@@ -125,7 +142,7 @@ export function Solicitudes() {
           </div>
           <div className="entrada-icono">
             <Icono nombre="buscar" tamano={16} />
-            <input type="search" placeholder="Buscar por código, título o nombre" value={texto} onChange={e => setTexto(e.target.value)} />
+            <input ref={buscadorRef} type="search" placeholder="Buscar por código, título o nombre (/)" value={texto} onChange={e => setTexto(e.target.value)} />
           </div>
         </div>
 
@@ -175,7 +192,7 @@ export function Solicitudes() {
               <section key={col.titulo} className={`columna tono-${col.tono}`} aria-label={col.titulo}>
                 <div className="columna-titulo"><span>{col.titulo}</span><span>{fichas.length}</span></div>
                 {fichas.length === 0 && <p className="columna-vacia">Nada por aquí</p>}
-                {fichas.map(t => <Ficha key={t.id} t={t} />)}
+                {fichas.map(t => <Ficha key={t.id} t={t} alVistaRapida={codigo => setSeleccion({ tipo: 'ticket', codigo })} />)}
               </section>
             );
           })}
@@ -192,7 +209,7 @@ export function Solicitudes() {
         <div className="tabla-envoltura entrar">
           <table className="tabla">
             <thead>
-              <tr><th>Código</th><th>Solicitud</th><th>Prioridad</th><th>Para cuándo</th><th>Responsable</th><th>Estado</th><th>Recibida</th></tr>
+              <tr><th>Código</th><th>Solicitud</th><th>Prioridad</th><th>Para cuándo</th><th>Responsable</th><th>Estado</th><th>Recibida</th><th aria-label="Vista rápida" /></tr>
             </thead>
             <tbody>
               {visibles.map(t => (
@@ -207,12 +224,20 @@ export function Solicitudes() {
                   <td>{t.asignado ? <span className="celda-persona"><Avatar nombre={t.asignado} chico />{t.asignado}</span> : <span className="tenue">Sin asignar</span>}</td>
                   <td><EstadoEtiqueta estado={t.estado} texto={ESTADOS[t.estado] ?? t.estado} /></td>
                   <td className="tenue sin-corte">{verFechaHora(t.creado_en)}</td>
+                  <td className="celda-acciones" onClick={e => e.stopPropagation()}>
+                    <button type="button" className="boton-vista-rapida" title="Vista rápida y acciones" aria-label={`Vista rápida de ${t.codigo}`}
+                      onClick={() => setSeleccion({ tipo: 'ticket', codigo: t.codigo })}>
+                      <Icono nombre="ojo" tamano={16} />
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       ))}
+
+      <PanelRapido seleccion={seleccion} alCerrar={() => setSeleccion(null)} alCambiar={() => setRecarga(n => n + 1)} />
     </div>
   );
 }
@@ -224,21 +249,29 @@ export function Prioridad({ valor, siempre }: { valor: string; siempre?: boolean
 }
 
 /** Tarjeta de una solicitud en el tablero. */
-export function Ficha({ t }: { t: TicketResumen }) {
+export function Ficha({ t, alVistaRapida }: { t: TicketResumen; alVistaRapida?: (codigo: string) => void }) {
   const fecha = fechaClave(t);
   const vencida = !!fecha && fecha < hoyISO();
   return (
-    <Link to={`/solicitudes/${t.codigo}`} className={`ficha ${t.prioridad === 'urgente' ? 'ficha-urgente' : t.prioridad === 'alta' ? 'ficha-alta' : ''}`}>
-      <div className="ficha-cabecera">
-        <span className="codigo">{t.codigo}</span>
-        {t.estado === 'requiere_info' ? <span className="chip chip-rojo">Falta información</span> : <Prioridad valor={t.prioridad} />}
-      </div>
-      <div className="ficha-titulo">{t.titulo}</div>
-      <div className="tenue" style={{ fontSize: '.84rem' }}>{t.area}{t.sede ? ` · ${t.sede}` : ''}{t.area_destino ? ` → ${t.area_destino}` : ''}</div>
-      <div className="ficha-pie">
-        <span>{t.asignado ? <><Avatar nombre={t.asignado} chico />{t.asignado.split(' ')[0]}</> : 'Sin asignar'}</span>
-        {fecha && <span className={vencida ? 'texto-alerta' : ''}><Icono nombre="calendario" tamano={14} />{verFecha(fecha)}</span>}
-      </div>
-    </Link>
+    <div className={`ficha-envoltura ${t.prioridad === 'urgente' ? 'ficha-urgente' : t.prioridad === 'alta' ? 'ficha-alta' : ''}`}>
+      <Link to={`/solicitudes/${t.codigo}`} className="ficha">
+        <div className="ficha-cabecera">
+          <span className="codigo">{t.codigo}</span>
+          {t.estado === 'requiere_info' ? <span className="chip chip-rojo">Falta información</span> : <Prioridad valor={t.prioridad} />}
+        </div>
+        <div className="ficha-titulo">{t.titulo}</div>
+        <div className="tenue" style={{ fontSize: '.84rem' }}>{t.area}{t.sede ? ` · ${t.sede}` : ''}{t.area_destino ? ` → ${t.area_destino}` : ''}</div>
+        <div className="ficha-pie">
+          <span>{t.asignado ? <><Avatar nombre={t.asignado} chico />{t.asignado.split(' ')[0]}</> : 'Sin asignar'}</span>
+          {fecha && <span className={vencida ? 'texto-alerta' : ''}><Icono nombre="calendario" tamano={14} />{verFecha(fecha)}</span>}
+        </div>
+      </Link>
+      {alVistaRapida && (
+        <button type="button" className="ficha-rapida" title="Vista rápida y acciones" aria-label={`Vista rápida de ${t.codigo}`}
+          onClick={() => alVistaRapida(t.codigo)}>
+          <Icono nombre="ojo" tamano={15} />
+        </button>
+      )}
+    </div>
   );
 }

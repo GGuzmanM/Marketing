@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { api, esAborto, mensajeDe, type Catalogos, type OpcionesTrabajo, type TrabajoDetalle as Trabajo } from '../services/api';
 import { ESTADOS_TRABAJO, verFecha, verFechaHora } from '../services/formato';
 import { Campo, Equipo, Esqueleto, EstadoEtiqueta } from '../components/Campo';
+import { CodigoCopiable, GuiaTrabajo } from '../components/GuiaProceso';
 import { Icono } from '../components/Icono';
 import { useAvisos } from '../components/Avisos';
 import { useDialogo } from '../components/Dialogo';
@@ -111,7 +112,7 @@ export function TrabajoDetalle() {
       {volver}
       <div className="titulo-seccion">
         <div>
-          <p className="codigo">{t.codigo}</p>
+          <CodigoCopiable codigo={t.codigo} />
           <h1>{t.titulo}</h1>
         </div>
         <div className="botonera">
@@ -136,7 +137,7 @@ export function TrabajoDetalle() {
         </p>
       )}
 
-      <section className="tarjeta">
+      <section className="tarjeta pila" style={{ gap: '.85rem' }}>
         <ol className={`pasos pasos-etapas ${t.estado === 'descartado' || t.estado === 'en_pausa' ? 'pasos-detenido' : ''}`} aria-label="Etapas del trabajo">
           {t.etapas.map(e => {
             const hecha = e.estado === 'aprobada';
@@ -149,8 +150,7 @@ export function TrabajoDetalle() {
             );
           })}
         </ol>
-        {t.estado === 'en_pausa' && <p className="tenue" style={{ margin: '.75rem 0 0', textAlign: 'center' }}>El trabajo está en pausa.</p>}
-        {t.estado === 'descartado' && <p className="tenue" style={{ margin: '.75rem 0 0', textAlign: 'center' }}>El trabajo fue descartado. Todo lo hecho se conserva.</p>}
+        <GuiaTrabajo estado={t.estado} etapaActual={t.etapas.find(e => e.id === t.etapa_actual_id)?.nombre} tieneRevision={!!t.revision} />
       </section>
 
       <div className="columnas">

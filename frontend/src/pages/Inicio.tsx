@@ -5,6 +5,7 @@ import { useSesion } from '../services/sesion';
 import { ESTADOS, hoyISO, verFecha, verFechaHora } from '../services/formato';
 import { Avatar, Esqueleto, EstadoEtiqueta, Numero, Plazo, Vacio } from '../components/Campo';
 import { Icono, type NombreIcono } from '../components/Icono';
+import { PanelRapido, type SeleccionRapida } from '../components/PanelRapido';
 import { Personaje } from '../components/Personaje';
 import { Prioridad } from './Solicitudes';
 
@@ -24,6 +25,8 @@ export function Inicio() {
   const [abiertas, setAbiertas] = useState<TicketResumen[] | null>(null);
   const [mias, setMias] = useState<TicketResumen[] | null>(null);
   const [errorTickets, setErrorTickets] = useState('');
+  const [seleccion, setSeleccion] = useState<SeleccionRapida>(null);
+  const [actualizando, setActualizando] = useState(false);
 
   const cargarTickets = useCallback((signal?: AbortSignal) => {
     if (!ve) return;
@@ -33,8 +36,15 @@ export function Inicio() {
       api.get<{ tickets: TicketResumen[] }>(`/tickets?estado=${ABIERTAS}&mias=1`, signal),
     ])
       .then(([a, m]) => { setAbiertas(a.tickets); setMias(m.tickets); })
-      .catch(e => { if (!esAborto(e)) setErrorTickets(mensajeDe(e)); });
+      .catch(e => { if (!esAborto(e)) setErrorTickets(mensajeDe(e)); })
+      .finally(() => setActualizando(false));
   }, [ve]);
+
+  const refrescarTodo = () => {
+    setActualizando(true);
+    cargarTickets();
+    void refrescarResumen().finally(() => { if (!ve) setActualizando(false); });
+  };
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -109,12 +119,17 @@ export function Inicio() {
             )}
           </div>
         </div>
-        {puedeAccionPortada && (
-          <div className="botonera">
-            {puede('trabajo.crear') && <Link to="/trabajos/nuevo" className="boton boton-secundario"><Icono nombre="mas" />Nuevo trabajo</Link>}
-            {puede('ticket.registrar') && <Link to="/solicitudes/registrar" className="boton"><Icono nombre="mas" />Registrar pedido</Link>}
-          </div>
-        )}
+        <div className="botonera">
+          <button type="button" className="boton boton-chico boton-secundario" onClick={refrescarTodo} disabled={actualizando} title="Actualizar cifras">
+            <Icono nombre="reloj" tamano={15} />{actualizando ? 'Actualizando…' : 'Actualizar'}
+          </button>
+          {puedeAccionPortada && (
+            <>
+              {puede('trabajo.crear') && <Link to="/trabajos/nuevo" className="boton boton-secundario"><Icono nombre="mas" />Nuevo trabajo</Link>}
+              {puede('ticket.registrar') && <Link to="/solicitudes/registrar" className="boton"><Icono nombre="mas" />Registrar pedido</Link>}
+            </>
+          )}
+        </div>
       </section>
 
       {errorTickets && (
@@ -135,20 +150,57 @@ export function Inicio() {
         </Link>
       )}
 
-      {veTrabajos && (
-        <>
-          <h2 className="rotulo tono-violeta">Producción</h2>
-          <div className="datos-clave">
-            <DatoClave titulo="Trabajos en curso" numero={trabajos?.enCurso} icono="trabajos" color="violeta"
-              nota="Por empezar o en producción" a="/trabajos?vista=tablero" />
-            <DatoClave titulo="En revisión" numero={trabajos?.enRevision} icono="aprobar" color="ambar"
-              nota="Esperan una decisión" a="/trabajos?vista=lista&ver=revision" />
-            <DatoClave titulo="Por corregir" numero={trabajos?.porCorregir} icono="editar" color="rojo"
-              nota="Volvieron con observaciones" a="/trabajos?vista=tablero&rapido=corregir" />
-            <DatoClave titulo="Mis trabajos" numero={trabajos?.mios} icono="usuario" color="azul"
-              nota="Abiertos en los que participo" a="/trabajos?vista=tablero&mias=1" />
-          </div>
-        </>
+      {ve && veTrabajos && (
+        <div className="datos-clave">
+          <DatoClave titulo="Solicitudes por aprobar" numero={contar(...POR_APROBAR)} icono="reloj" color="ambar"
+            nota="Esperan decisión inicial" a="/solicitudes?vista=lista&ver=pendientes" />
+          <DatoClave titulo="Trabajos en curso" numero={trabajos?.enCurso} icono="trabajos" color="violeta"
+            nota="Por empezar o en producción" a="/trabajos?vista=tablero" />
+          <DatoClave
+            titulo={trabajos?.porCorregir ? 'Revisión y corrección' : 'Piezas en revisión'}
+            numero={trabajos ? trabajos.enRevision + trabajos.porCorregir : undefined}
+            icono={trabajos?.porCorregir ? 'editar' : 'aprobar'}
+            color={trabajos?.porCorregir ? 'rojo' : 'ambar'}
+            nota={trabajos
+              ? `${trabajos.enRevision} en revisión · ${trabajos.porCorregir} por corregir`
+              : 'Esperan revisión o ajuste'}
+            a={trabajos?.porCorregir ? '/trabajos?vista=tablero&rapido=corregir' : '/trabajos?vista=lista&ver=revision'} />
+          <DatoClave
+            titulo="Mis pendientes"
+            numero={trabajos && mias ? trabajos.mios + mias.length : undefined}
+            icono="usuario"
+            color="azul"
+            nota={trabajos && mias
+              ? `${trabajos.mios} ${plural(trabajos.mios, 'trabajo', 'trabajos')} · ${mias.length} ${plural(mias.length, 'solicitud', 'solicitudes')}`
+              : 'Trabajos y solicitudes a su nombre'}
+            a="/trabajos?vista=tablero&mias=1" />
+        </div>
+      )}
+
+      {veTrabajos && !ve && (
+        <div className="datos-clave">
+          <DatoClave titulo="Trabajos en curso" numero={trabajos?.enCurso} icono="trabajos" color="violeta"
+            nota="Por empezar o en producción" a="/trabajos?vista=tablero" />
+          <DatoClave titulo="En revisión" numero={trabajos?.enRevision} icono="aprobar" color="ambar"
+            nota="Esperan una decisión" a="/trabajos?vista=lista&ver=revision" />
+          <DatoClave titulo="Por corregir" numero={trabajos?.porCorregir} icono="editar" color="rojo"
+            nota="Volvieron con observaciones" a="/trabajos?vista=tablero&rapido=corregir" />
+          <DatoClave titulo="Mis trabajos" numero={trabajos?.mios} icono="usuario" color="azul"
+            nota="Abiertos en los que participo" a="/trabajos?vista=tablero&mias=1" />
+        </div>
+      )}
+
+      {ve && !veTrabajos && (
+        <div className="datos-clave">
+          <DatoClave titulo="Por aprobar" numero={contar(...POR_APROBAR)} icono="reloj" color="ambar"
+            nota="Esperan decisión" a="/solicitudes?vista=lista&ver=pendientes" />
+          <DatoClave titulo="En producción" numero={contar('aprobado', 'en_produccion')} icono="produccion" color="violeta"
+            nota="Aprobadas o en trabajo" a="/solicitudes?vista=tablero" />
+          <DatoClave titulo="Por validar" numero={contar('por_validar')} icono="check" color="turquesa"
+            nota="Esperan al solicitante" a="/solicitudes?vista=tablero" />
+          <DatoClave titulo="Asignadas a mí" numero={mias?.length} icono="usuario" color="azul"
+            nota="Abiertas a su nombre" a="/solicitudes?vista=tablero&mias=1" />
+        </div>
       )}
 
       {mostrarGraficos && (
@@ -173,18 +225,6 @@ export function Inicio() {
 
       {ve && (
         <>
-          {veTrabajos && <h2 className="rotulo tono-ambar">Solicitudes</h2>}
-          <div className="datos-clave">
-            <DatoClave titulo="Por aprobar" numero={contar(...POR_APROBAR)} icono="reloj" color="ambar"
-              nota="Esperan decisión" a="/solicitudes?vista=lista&ver=pendientes" />
-            <DatoClave titulo="En producción" numero={contar('aprobado', 'en_produccion')} icono="produccion" color="violeta"
-              nota="Aprobadas o en trabajo" a="/solicitudes?vista=tablero" />
-            <DatoClave titulo="Por validar" numero={contar('por_validar')} icono="check" color="turquesa"
-              nota="Esperan al solicitante" a="/solicitudes?vista=tablero" />
-            <DatoClave titulo="Asignadas a mí" numero={mias?.length} icono="usuario" color="azul"
-              nota="Abiertas a su nombre" a="/solicitudes?vista=tablero&mias=1" />
-          </div>
-
           {atrasadas.length > 0 && (
             <section className="tarjeta" style={{ borderColor: 'color-mix(in srgb, var(--rojo) 35%, var(--borde))' }}>
               <div className="titulo-seccion" style={{ marginBottom: '.5rem' }}>
@@ -197,7 +237,7 @@ export function Inicio() {
                 {atrasadas.slice(0, 4).map(t => {
                   const f = (t.plazo_acordado ?? t.fecha_deseada)?.slice(0, 10) ?? null;
                   return (
-                    <li key={t.id}>
+                    <li key={t.id} className="lista-fila-rapida">
                       <Link to={`/solicitudes/${t.codigo}`} style={{ gridTemplateColumns: 'minmax(0, 1fr) auto' }}>
                         <span style={{ minWidth: 0 }}>
                           <span className="lista-titulo" style={{ display: 'block', fontWeight: 600 }}>{t.titulo}</span>
@@ -205,6 +245,10 @@ export function Inicio() {
                         </span>
                         <Plazo fecha={f} texto={verFecha(f)} />
                       </Link>
+                      <button type="button" className="boton-vista-rapida" title="Vista rápida y acciones" aria-label={`Vista rápida de ${t.codigo}`}
+                        onClick={() => setSeleccion({ tipo: 'ticket', codigo: t.codigo })}>
+                        <Icono nombre="ojo" tamano={15} />
+                      </button>
                     </li>
                   );
                 })}
@@ -216,10 +260,12 @@ export function Inicio() {
             <ListaSolicitudes
               titulo={aprueba ? 'Esperan su aprobación' : 'Por aprobar'}
               tickets={porAprobar} verTodas="/solicitudes?vista=lista&ver=pendientes"
-              vacio="No hay solicitudes esperando aprobación." />
+              vacio="No hay solicitudes esperando aprobación."
+              alVistaRapida={codigo => setSeleccion({ tipo: 'ticket', codigo })} />
             <ListaSolicitudes
               titulo="Asignadas a mí" tickets={mias} verTodas="/solicitudes?vista=tablero&mias=1"
-              vacio="No tiene solicitudes asignadas." />
+              vacio="No tiene solicitudes asignadas."
+              alVistaRapida={codigo => setSeleccion({ tipo: 'ticket', codigo })} />
           </div>
         </>
       )}
@@ -231,6 +277,8 @@ export function Inicio() {
           </Vacio>
         </section>
       )}
+
+      <PanelRapido seleccion={seleccion} alCerrar={() => setSeleccion(null)} alCambiar={refrescarTodo} />
     </div>
   );
 }
@@ -252,9 +300,16 @@ interface SegmentoDona { clave: string; etiqueta: string; valor: number; color: 
 function GraficoDona({ titulo, total, etiquetaTotal, segmentos }: {
   titulo: string; total: number; etiquetaTotal: string; segmentos: SegmentoDona[];
 }) {
+  const [activo, setActivo] = useState<string | null>(null);
   const radio = 52;
   const circunferencia = 2 * Math.PI * radio;
   let acumulado = 0;
+
+  const enfocado = segmentos.find(s => s.clave === activo) ?? null;
+  const valorCentro = enfocado ? enfocado.valor : total;
+  const textoCentro = enfocado
+    ? `${enfocado.etiqueta} (${total > 0 ? Math.round((enfocado.valor / total) * 100) : 0}%)`
+    : etiquetaTotal;
 
   return (
     <section className="tarjeta tarjeta-grafico" aria-label={titulo}>
@@ -272,30 +327,37 @@ function GraficoDona({ titulo, total, etiquetaTotal, segmentos }: {
               const visible = Math.max(tramo - (segmentos.filter(x => x.valor > 0).length > 1 ? 3 : 0), 1);
               const offset = -acumulado;
               acumulado += tramo;
+              const resaltado = activo === s.clave;
+              const atenuado = activo !== null && !resaltado;
               return (
                 <circle
                   key={s.clave}
-                  className="dona-segmento"
+                  className={`dona-segmento ${resaltado ? 'dona-segmento-activo' : ''} ${atenuado ? 'dona-segmento-tenue' : ''}`}
                   cx="68"
                   cy="68"
                   r={radio}
                   stroke={s.color}
                   strokeDasharray={`${visible} ${circunferencia}`}
                   strokeDashoffset={offset}
+                  onMouseEnter={() => setActivo(s.clave)}
+                  onMouseLeave={() => setActivo(null)}
                 />
               );
             })}
           </svg>
           <div className="dona-centro">
-            <strong>{total}</strong>
-            <span>{etiquetaTotal}</span>
+            <strong>{valorCentro}</strong>
+            <span>{textoCentro}</span>
           </div>
         </div>
         <div className="dona-leyenda">
           {segmentos.map(s => {
             const pct = total > 0 ? Math.round((s.valor / total) * 100) : 0;
             return (
-              <Link key={s.clave} to={s.a} className="dona-fila">
+              <Link key={s.clave} to={s.a}
+                className={`dona-fila ${activo === s.clave ? 'dona-fila-activa' : ''}`}
+                onMouseEnter={() => setActivo(s.clave)} onMouseLeave={() => setActivo(null)}
+                onFocus={() => setActivo(s.clave)} onBlur={() => setActivo(null)}>
                 <i className="punto-mini" style={{ background: s.color }} />
                 <span className="dona-fila-nombre">{s.etiqueta}</span>
                 <span className="dona-fila-valor">{s.valor}</span>
@@ -345,8 +407,9 @@ function GraficoBarras({ titulo, total, barras }: { titulo: string; total: numbe
   );
 }
 
-function ListaSolicitudes({ titulo, tickets, verTodas, vacio }: {
+function ListaSolicitudes({ titulo, tickets, verTodas, vacio, alVistaRapida }: {
   titulo: string; tickets: TicketResumen[] | null; verTodas: string; vacio: string;
+  alVistaRapida: (codigo: string) => void;
 }) {
   return (
     <section className="tarjeta">
@@ -359,7 +422,7 @@ function ListaSolicitudes({ titulo, tickets, verTodas, vacio }: {
       {!!tickets?.length && (
         <ul className="lista">
           {tickets.slice(0, 6).map(t => (
-            <li key={t.id}>
+            <li key={t.id} className="lista-fila-rapida">
               <Link to={`/solicitudes/${t.codigo}`} style={{ gridTemplateColumns: 'minmax(0, 1fr) auto' }}>
                 <span style={{ minWidth: 0 }}>
                   <span className="lista-titulo" style={{ display: 'block', fontWeight: 600 }}>{t.titulo}</span>
@@ -370,6 +433,10 @@ function ListaSolicitudes({ titulo, tickets, verTodas, vacio }: {
                   <EstadoEtiqueta estado={t.estado} texto={ESTADOS[t.estado] ?? t.estado} />
                 </span>
               </Link>
+              <button type="button" className="boton-vista-rapida" title="Vista rápida y acciones" aria-label={`Vista rápida de ${t.codigo}`}
+                onClick={() => alVistaRapida(t.codigo)}>
+                <Icono nombre="ojo" tamano={15} />
+              </button>
             </li>
           ))}
         </ul>

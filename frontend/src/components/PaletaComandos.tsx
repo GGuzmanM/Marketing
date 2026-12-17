@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
+import { api, esAborto, type TicketResumen, type TrabajoResumen } from '../services/api';
+import { ESTADOS, ESTADOS_TRABAJO } from '../services/formato';
 import { useSesion } from '../services/sesion';
 import { useTema } from '../services/tema';
 import { Icono, type NombreIcono } from './Icono';
@@ -10,7 +12,7 @@ interface AccionPaleta {
   id: string;
   titulo: string;
   subtitulo?: string;
-  grupo: 'Ir a' | 'Acciones rápidas' | 'Preferencias';
+  grupo: 'Coincidencias' | 'Ir a' | 'Acciones rápidas' | 'Preferencias';
   icono: NombreIcono;
   palabras?: string;
   ejecutar: () => void;
@@ -19,7 +21,7 @@ interface AccionPaleta {
 const REGEX_TICKET = /^TK-\d{4}-\d{5}$/i;
 const REGEX_TRABAJO = /^TR-\d{4}-\d{5}$/i;
 
-/** Paleta de comandos (Ctrl+K) para saltar rápido a pantallas, códigos TK/TR o acciones frecuentes. */
+/** Paleta de comandos (Ctrl+K) con búsqueda en vivo de solicitudes, trabajos, códigos y pantallas. */
 export function PaletaComandos({ abierta, alCerrar }: { abierta: boolean; alCerrar: () => void }) {
   const { puede } = useSesion();
   const { tema, alternar: alternarTema } = useTema();
@@ -27,12 +29,15 @@ export function PaletaComandos({ abierta, alCerrar }: { abierta: boolean; alCerr
   const navegar = useNavigate();
   const [busqueda, setBusqueda] = useState('');
   const [indice, setIndice] = useState(0);
+  const [vivos, setVivos] = useState<{ tickets: TicketResumen[]; trabajos: TrabajoResumen[] }>({ tickets: [], trabajos: [] });
+  const [buscandoVivos, setBuscandoVivos] = useState(false);
   const entradaRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!abierta) return;
     setBusqueda('');
     setIndice(0);
+    setVivos({ tickets: [], trabajos: [] });
     const anterior = document.activeElement as HTMLElement | null;
     document.body.style.overflow = 'hidden';
     requestAnimationFrame(() => entradaRef.current?.focus());
@@ -41,6 +46,48 @@ export function PaletaComandos({ abierta, alCerrar }: { abierta: boolean; alCerr
       anterior?.focus?.();
     };
   }, [abierta]);
+
+  // Búsqueda en vivo en solicitudes y trabajos a partir de 2 caracteres
+  useEffect(() => {
+    if (!abierta) return;
+    const q = busqueda.trim();
+    if (q.length < 2) {
+      setVivos({ tickets: [], trabajos: [] });
+      setBuscandoVivos(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    setBuscandoVivos(true);
+    const espera = setTimeout(() => {
+      const tareas: Promise<void>[] = [];
+      let tickets: TicketResumen[] = [];
+      let trabajos: TrabajoResumen[] = [];
+      if (puede('ticket.ver')) {
+        tareas.push(
+          api.get<{ tickets: TicketResumen[] }>(`/tickets?texto=${encodeURIComponent(q)}`, ctrl.signal)
+            .then(r => { tickets = r.tickets.slice(0, 4); })
+            .catch(e => { if (!esAborto(e)) tickets = []; }),
+        );
+      }
+      if (puede('trabajo.ver')) {
+        tareas.push(
+          api.get<{ trabajos: TrabajoResumen[] }>(`/trabajos?texto=${encodeURIComponent(q)}`, ctrl.signal)
+            .then(r => { trabajos = r.trabajos.slice(0, 4); })
+            .catch(e => { if (!esAborto(e)) trabajos = []; }),
+        );
+      }
+      void Promise.all(tareas).then(() => {
+        if (!ctrl.signal.aborted) {
+          setVivos({ tickets, trabajos });
+          setBuscandoVivos(false);
+        }
+      });
+    }, 200);
+    return () => {
+      clearTimeout(espera);
+      ctrl.abort();
+    };
+  }, [abierta, busqueda, puede]);
 
   const base = useMemo<AccionPaleta[]>(() => {
     const ir = (ruta: string) => () => { alCerrar(); navegar(ruta); };
@@ -103,19 +150,42 @@ export function PaletaComandos({ abierta, alCerrar }: { abierta: boolean; alCerr
       const cod = q.toUpperCase();
       directos.push({ id: `ir-${cod}`, titulo: `Abrir trabajo ${cod}`, subtitulo: 'Ir directo al detalle', grupo: 'Ir a', icono: 'trabajos', ejecutar: () => { alCerrar(); navegar(`/trabajos/${cod}`); } });
     }
+
+    const coincidencias: AccionPaleta[] = [];
+    for (const tr of vivos.trabajos) {
+      coincidencias.push({
+        id: `live-tr-${tr.id}`,
+        titulo: `${tr.codigo} · ${tr.titulo}`,
+        subtitulo: `${ESTADOS_TRABAJO[tr.estado] ?? tr.estado}${tr.etapa_actual ? ` · ${tr.etapa_actual}` : ''} · ${tr.responsable}`,
+        grupo: 'Coincidencias',
+        icono: 'trabajos',
+        ejecutar: () => { alCerrar(); navegar(`/trabajos/${tr.codigo}`); },
+      });
+    }
+    for (const tk of vivos.tickets) {
+      coincidencias.push({
+        id: `live-tk-${tk.id}`,
+        titulo: `${tk.codigo} · ${tk.titulo}`,
+        subtitulo: `${ESTADOS[tk.estado] ?? tk.estado} · ${tk.area}`,
+        grupo: 'Coincidencias',
+        icono: 'solicitudes',
+        ejecutar: () => { alCerrar(); navegar(`/solicitudes/${tk.codigo}`); },
+      });
+    }
+
     if (q.length >= 2 && puede('ticket.ver') && !REGEX_TRABAJO.test(q)) {
-      directos.push({ id: 'buscar-tk', titulo: `Buscar "${q}" en Solicitudes`, grupo: 'Acciones rápidas', icono: 'buscar', ejecutar: () => { alCerrar(); navegar(`/solicitudes?q=${encodeURIComponent(q)}`); } });
+      directos.push({ id: 'buscar-tk', titulo: `Ver todo "${q}" en Solicitudes`, grupo: 'Acciones rápidas', icono: 'buscar', ejecutar: () => { alCerrar(); navegar(`/solicitudes?q=${encodeURIComponent(q)}`); } });
     }
     if (q.length >= 2 && puede('trabajo.ver') && !REGEX_TICKET.test(q)) {
-      directos.push({ id: 'buscar-tr', titulo: `Buscar "${q}" en Trabajos`, grupo: 'Acciones rápidas', icono: 'buscar', ejecutar: () => { alCerrar(); navegar(`/trabajos?q=${encodeURIComponent(q)}`); } });
+      directos.push({ id: 'buscar-tr', titulo: `Ver todo "${q}" en Trabajos`, grupo: 'Acciones rápidas', icono: 'buscar', ejecutar: () => { alCerrar(); navegar(`/trabajos?q=${encodeURIComponent(q)}`); } });
     }
     const filtrados = qLow
       ? base.filter(a => `${a.titulo} ${a.subtitulo ?? ''} ${a.palabras ?? ''}`.toLowerCase().includes(qLow))
       : base;
-    return [...directos, ...filtrados];
-  }, [busqueda, base, puede, alCerrar, navegar]);
+    return [...coincidencias, ...directos, ...filtrados];
+  }, [busqueda, base, vivos, puede, alCerrar, navegar]);
 
-  useEffect(() => { setIndice(0); }, [busqueda]);
+  useEffect(() => { setIndice(0); }, [busqueda, vivos]);
 
   if (!abierta) return null;
 
@@ -132,7 +202,8 @@ export function PaletaComandos({ abierta, alCerrar }: { abierta: boolean; alCerr
         <div className="paleta-buscador">
           <Icono nombre="buscar" tamano={18} />
           <input ref={entradaRef} type="search" value={busqueda} onChange={e => setBusqueda(e.target.value)}
-            placeholder="Ir a una sección, pegar un código (TK-… / TR-…) o buscar…" aria-label="Buscar comando o código" />
+            placeholder="Buscar solicitud, trabajo, código (TK/TR) o pantalla…" aria-label="Buscar comando o código" />
+          {buscandoVivos && <span className="paleta-estado">Buscando…</span>}
           <kbd className="tecla-atajo">Esc</kbd>
         </div>
         <div className="paleta-lista" role="listbox">

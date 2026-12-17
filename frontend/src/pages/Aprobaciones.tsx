@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { api, esAborto, mensajeDe, type PendienteDecision } from '../services/api';
 import { verFecha, verFechaHora } from '../services/formato';
@@ -19,6 +19,8 @@ export function Aprobaciones() {
   const [pendientes, setPendientes] = useState<PendienteDecision[] | null>(null);
   const [error, setError] = useState('');
   const [ocupados, setOcupados] = useState<Set<number>>(() => new Set());
+  const [busqueda, setBusqueda] = useState('');
+  const [soloUrgentes, setSoloUrgentes] = useState(false);
   const ctrlRef = useRef<AbortController | null>(null);
 
   const cargar = useCallback(() => {
@@ -59,12 +61,44 @@ export function Aprobaciones() {
     }
   };
 
-  const propias = pendientes?.filter(p => p.modo === 'decidir') ?? [];
-  const ajenas = pendientes?.filter(p => p.modo === 'registrar') ?? [];
+  const filtradas = useMemo(() => {
+    if (!pendientes) return [];
+    const q = busqueda.trim().toLowerCase();
+    return pendientes.filter(p => {
+      if (soloUrgentes && p.prioridad !== 'urgente' && p.prioridad !== 'alta') return false;
+      if (!q) return true;
+      return `${p.codigo} ${p.titulo} ${p.etapa} ${p.area} ${p.autor ?? ''}`.toLowerCase().includes(q);
+    });
+  }, [pendientes, busqueda, soloUrgentes]);
+
+  const propias = filtradas.filter(p => p.modo === 'decidir');
+  const ajenas = filtradas.filter(p => p.modo === 'registrar');
+  const urgentesTotal = pendientes?.filter(p => p.prioridad === 'urgente' || p.prioridad === 'alta').length ?? 0;
 
   return (
     <div className="pagina">
-      <Cabecera icono="aprobar" titulo="Por aprobar">Guiones y piezas que esperan una decisión.</Cabecera>
+      <Cabecera icono="aprobar" titulo="Por aprobar" tono="ambar">Guiones y piezas que esperan una decisión rápida.</Cabecera>
+
+      {pendientes && pendientes.length > 1 && (
+        <div className="barra-filtros">
+          <div className="herramientas">
+            <div className="filtros-rapidos" style={{ paddingTop: 0, borderTop: 0 }}>
+              <button type="button" className={`filtro-chip tono-azul ${!soloUrgentes ? 'activa' : ''}`} onClick={() => setSoloUrgentes(false)}>
+                Todas <span className="cuenta">{pendientes.length}</span>
+              </button>
+              {urgentesTotal > 0 && (
+                <button type="button" className={`filtro-chip tono-rojo ${soloUrgentes ? 'activa' : ''}`} onClick={() => setSoloUrgentes(u => !u)}>
+                  Prioritarias <span className="cuenta">{urgentesTotal}</span>
+                </button>
+              )}
+            </div>
+            <div className="entrada-icono">
+              <Icono nombre="buscar" tamano={16} />
+              <input type="search" value={busqueda} onChange={e => setBusqueda(e.target.value)} placeholder="Filtrar por título, código o área…" />
+            </div>
+          </div>
+        </div>
+      )}
 
       {error && <p className="aviso aviso-error">{error}</p>}
       {pendientes === null && !error && <div className="tarjeta"><Esqueleto lineas={5} /></div>}
@@ -73,6 +107,14 @@ export function Aprobaciones() {
         <section className="tarjeta">
           <Vacio alDia personaje="pia" titulo="Nada espera su decisión" icono={<Icono nombre="aprobar" tamano={40} />}>
             Cuando el equipo envíe un guion o una pieza a revisión, aparecerá aquí.
+          </Vacio>
+        </section>
+      )}
+
+      {pendientes && pendientes.length > 0 && filtradas.length === 0 && (
+        <section className="tarjeta">
+          <Vacio titulo="Sin coincidencias con el filtro" icono={<Icono nombre="buscar" tamano={36} />}>
+            Pruebe borrando el texto o quitando el filtro de prioritarias.
           </Vacio>
         </section>
       )}

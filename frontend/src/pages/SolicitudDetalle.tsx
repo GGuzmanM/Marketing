@@ -5,6 +5,7 @@ import { useSesion } from '../services/sesion';
 import { AccionesTicket } from '../components/AccionesTicket';
 import { ESTADOS, ESTADOS_TRABAJO, PRIORIDADES, verFecha, verFechaHora } from '../services/formato';
 import { Avatar, Esqueleto, EstadoEtiqueta } from '../components/Campo';
+import { CodigoCopiable, GuiaTicket } from '../components/GuiaProceso';
 import { Icono } from '../components/Icono';
 import { Pasos } from '../components/Pasos';
 import { ListaArchivos, ZonaArchivos } from '../components/Archivos';
@@ -73,7 +74,7 @@ export function SolicitudDetalle() {
       {volver}
       <div className="titulo-seccion">
         <div>
-          <p className="codigo">{t.codigo}</p>
+          <CodigoCopiable codigo={t.codigo} />
           <h1>{t.titulo}</h1>
         </div>
         <div className="botonera">
@@ -83,7 +84,10 @@ export function SolicitudDetalle() {
         </div>
       </div>
 
-      <section className="tarjeta"><Pasos estado={t.estado} /></section>
+      <section className="tarjeta pila" style={{ gap: '.85rem' }}>
+        <Pasos estado={t.estado} />
+        <GuiaTicket estado={t.estado} />
+      </section>
 
       <div className="columnas">
         <div className="pila">

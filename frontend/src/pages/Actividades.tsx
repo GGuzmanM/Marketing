@@ -92,25 +92,27 @@ export function Actividades() {
           alGuardar={() => { setAbierta(null); cargar(); cargarOpciones(); }} />
       )}
 
-      <div className="herramientas">
-        <div className="botonera">
-          <div className="semana-nav">
-            <button type="button" className="boton-icono" onClick={() => cambiar('semana', sumarDias(semana, -7))} title="Semana anterior" aria-label="Semana anterior"><Icono nombre="atras" /></button>
-            <strong>{verFecha(semana)} – {verFecha(sumarDias(semana, 6))}</strong>
-            <button type="button" className="boton-icono girado" onClick={() => cambiar('semana', sumarDias(semana, 7))} title="Semana siguiente" aria-label="Semana siguiente"><Icono nombre="atras" /></button>
+      <div className="barra-filtros">
+        <div className="herramientas">
+          <div className="botonera">
+            <div className="semana-nav">
+              <button type="button" className="boton-icono" onClick={() => cambiar('semana', sumarDias(semana, -7))} title="Semana anterior" aria-label="Semana anterior"><Icono nombre="atras" /></button>
+              <strong>{verFecha(semana)} – {verFecha(sumarDias(semana, 6))}</strong>
+              <button type="button" className="boton-icono girado" onClick={() => cambiar('semana', sumarDias(semana, 7))} title="Semana siguiente" aria-label="Semana siguiente"><Icono nombre="atras" /></button>
+            </div>
+            {!esEstaSemana && <button type="button" className="boton boton-chico boton-secundario" onClick={() => cambiar('semana', '')}>Esta semana</button>}
           </div>
-          {!esEstaSemana && <button type="button" className="boton boton-chico boton-secundario" onClick={() => cambiar('semana', '')}>Esta semana</button>}
-        </div>
-        <div className="botonera">
-          <select aria-label="De quién" value={persona} onChange={e => cambiar('persona', e.target.value)} style={{ width: 'auto' }}>
-            <option value="">Todo el equipo</option>
-            <option value="yo">Mis actividades</option>
-            {catalogos?.responsables?.filter(p => p.id !== usuario?.persona_id).map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
-          </select>
-          <select aria-label="Tipo de actividad" value={tipo} onChange={e => cambiar('tipo', e.target.value)} style={{ width: 'auto' }}>
-            <option value="">Todos los tipos</option>
-            {opciones?.tipos.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
-          </select>
+          <div className="botonera">
+            <select aria-label="De quién" value={persona} onChange={e => cambiar('persona', e.target.value)} style={{ width: 'auto' }}>
+              <option value="">Todo el equipo</option>
+              <option value="yo">Mis actividades</option>
+              {catalogos?.responsables?.filter(p => p.id !== usuario?.persona_id).map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+            </select>
+            <select aria-label="Tipo de actividad" value={tipo} onChange={e => cambiar('tipo', e.target.value)} style={{ width: 'auto' }}>
+              <option value="">Todos los tipos</option>
+              {opciones?.tipos.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
+            </select>
+          </div>
         </div>
       </div>
 
@@ -139,29 +141,45 @@ export function Actividades() {
           </div>
 
           <section className="tarjeta">
-            <h2>Horas de la semana</h2>
+            <div className="titulo-seccion" style={{ marginBottom: '.65rem' }}>
+              <h2>Horas de la semana</h2>
+              {datos.horas.length > 0 && (
+                <span className="tenue" style={{ fontSize: '.86rem', fontVariantNumeric: 'tabular-nums' }}>
+                  Total hechas: <strong>{verDuracion(datos.horas.reduce((s, h) => s + h.realizadas_min, 0))}</strong>
+                </span>
+              )}
+            </div>
             {datos.horas.length === 0 ? (
               <Vacio personaje="bruno" titulo={datos.actividades.length ? 'Actividades canceladas' : 'Semana sin actividades'}
                 icono={<Icono nombre="calendario" tamano={36} />}>
                 {datos.actividades.length ? 'Las actividades de esta semana están canceladas.' : 'Todavía no hay actividades registradas en esta semana.'}
               </Vacio>
-            ) : (
-              <div className="tabla-envoltura" style={{ boxShadow: 'none' }}>
-                <table className="tabla">
-                  <thead><tr><th>Persona</th><th>Hechas</th><th>Programadas</th><th>Actividades</th></tr></thead>
-                  <tbody>
-                    {datos.horas.map(h => (
-                      <tr key={h.persona_id}>
-                        <td><span className="celda-persona"><Avatar nombre={h.nombre} chico />{h.nombre}</span></td>
-                        <td><strong>{verDuracion(h.realizadas_min)}</strong></td>
-                        <td className="tenue">{verDuracion(h.programadas_min)}</td>
-                        <td>{h.actividades}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+            ) : (() => {
+              const maxMin = Math.max(...datos.horas.map(h => h.realizadas_min + h.programadas_min), 60);
+              return (
+                <div className="tabla-envoltura" style={{ boxShadow: 'none' }}>
+                  <table className="tabla">
+                    <thead><tr><th>Persona</th><th>Distribución</th><th>Hechas</th><th>Programadas</th><th>Actividades</th></tr></thead>
+                    <tbody>
+                      {datos.horas.map(h => (
+                        <tr key={h.persona_id}>
+                          <td><span className="celda-persona"><Avatar nombre={h.nombre} chico />{h.nombre}</span></td>
+                          <td style={{ minWidth: 140 }}>
+                            <div className="barra-horas" title={`${verDuracion(h.realizadas_min)} hechas · ${verDuracion(h.programadas_min)} programadas`}>
+                              {h.realizadas_min > 0 && <span className="barra-horas-hechas" style={{ width: `${(h.realizadas_min / maxMin) * 100}%` }} />}
+                              {h.programadas_min > 0 && <span className="barra-horas-prog" style={{ width: `${(h.programadas_min / maxMin) * 100}%` }} />}
+                            </div>
+                          </td>
+                          <td><strong>{verDuracion(h.realizadas_min)}</strong></td>
+                          <td className="tenue">{verDuracion(h.programadas_min)}</td>
+                          <td>{h.actividades}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
             <p className="campo-ayuda" style={{ margin: '.6rem 0 0' }}>Cuando una actividad la hacen varios, las horas cuentan para cada persona que participó.</p>
           </section>
         </>

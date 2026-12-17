@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, esAborto, type TrabajoResumen } from '../services/api';
 import { ESTADOS_TRABAJO, ESTADOS_VERSION, guardarLocal, hoyISO, leerLocal, verFecha, verFechaHora } from '../services/formato';
 import { Equipo, Esqueleto, EstadoEtiqueta, Plazo, Vacio, nombresEquipo } from '../components/Campo';
 import { Cabecera, Resumen, contar } from '../components/Cabecera';
 import { Icono } from '../components/Icono';
+import { PanelRapido, type SeleccionRapida } from '../components/PanelRapido';
 import { useSesion } from '../services/sesion';
 import { Prioridad } from './Solicitudes';
 
@@ -43,6 +44,21 @@ export function Trabajos() {
   const [trabajos, setTrabajos] = useState<TrabajoResumen[] | null>(null);
   const [guiones, setGuiones] = useState<Guion[] | null>(null);
   const [error, setError] = useState('');
+  const [seleccion, setSeleccion] = useState<SeleccionRapida>(null);
+  const [recarga, setRecarga] = useState(0);
+  const buscadorRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const alTecla = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      e.preventDefault();
+      buscadorRef.current?.focus();
+    };
+    window.addEventListener('keydown', alTecla);
+    return () => window.removeEventListener('keydown', alTecla);
+  }, []);
 
   useEffect(() => { setTexto(buscado); }, [buscado]);
 
@@ -74,7 +90,7 @@ export function Trabajos() {
         .catch(e => { if (!esAborto(e)) setError(e.message); });
     }
     return () => ctrl.abort();
-  }, [vista, filtro.estados, buscado, mias]);
+  }, [vista, filtro.estados, buscado, mias, recarga]);
 
   const elegirVista = (v: string) => {
     if (v !== 'guiones') guardarLocal('mkt_vista_trabajos', v);
@@ -139,8 +155,8 @@ export function Trabajos() {
           </div>
           <div className="entrada-icono">
             <Icono nombre="buscar" tamano={16} />
-            <input type="search" value={texto} onChange={e => setTexto(e.target.value)}
-              placeholder={vista === 'guiones' ? 'Buscar una frase dentro de los guiones' : 'Buscar por código o título'} />
+            <input ref={buscadorRef} type="search" value={texto} onChange={e => setTexto(e.target.value)}
+              placeholder={vista === 'guiones' ? 'Buscar una frase dentro de los guiones (/)' : 'Buscar por código o título (/)'} />
           </div>
         </div>
 
@@ -225,7 +241,7 @@ export function Trabajos() {
               <section key={col.titulo} className={`columna tono-${col.tono}`} aria-label={col.titulo}>
                 <div className="columna-titulo"><span>{col.titulo}</span><span>{fichas.length}</span></div>
                 {fichas.length === 0 && <p className="columna-vacia">Nada por aquí</p>}
-                {fichas.map(t => <FichaTrabajo key={t.id} t={t} />)}
+                {fichas.map(t => <FichaTrabajo key={t.id} t={t} alVistaRapida={codigo => setSeleccion({ tipo: 'trabajo', codigo })} />)}
               </section>
             );
           })}
@@ -242,7 +258,7 @@ export function Trabajos() {
         <div className="tabla-envoltura entrar">
           <table className="tabla">
             <thead>
-              <tr><th>Código</th><th>Trabajo</th><th>Etapa</th><th>Equipo</th><th>Compromiso</th><th>Estado</th></tr>
+              <tr><th>Código</th><th>Trabajo</th><th>Etapa</th><th>Equipo</th><th>Compromiso</th><th>Estado</th><th aria-label="Vista rápida" /></tr>
             </thead>
             <tbody>
               {visibles.map(t => (
@@ -263,12 +279,20 @@ export function Trabajos() {
                   <td><span className="celda-persona"><Equipo nombres={[t.responsable, ...t.equipo]} />{t.equipo.length ? nombresEquipo(t.responsable, t.equipo) : t.responsable}</span></td>
                   <td><Plazo fecha={t.fecha_compromiso} texto={verFecha(t.fecha_compromiso)} cerrado={!ESTADOS_ABIERTOS.includes(t.estado)} /></td>
                   <td><EstadoEtiqueta estado={`t-${t.estado}`} texto={ESTADOS_TRABAJO[t.estado] ?? t.estado} /></td>
+                  <td className="celda-acciones" onClick={e => e.stopPropagation()}>
+                    <button type="button" className="boton-vista-rapida" title="Vista rápida y acciones" aria-label={`Vista rápida de ${t.codigo}`}
+                      onClick={() => setSeleccion({ tipo: 'trabajo', codigo: t.codigo })}>
+                      <Icono nombre="ojo" tamano={16} />
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       ))}
+
+      <PanelRapido seleccion={seleccion} alCerrar={() => setSeleccion(null)} alCambiar={() => setRecarga(n => n + 1)} />
     </div>
   );
 }
@@ -296,27 +320,35 @@ function Resaltado({ texto, buscado }: { texto: string; buscado: string }) {
 }
 
 /** Tarjeta de un trabajo en el tablero, con su avance segmentado por etapas. */
-export function FichaTrabajo({ t }: { t: TrabajoResumen }) {
+export function FichaTrabajo({ t, alVistaRapida }: { t: TrabajoResumen; alVistaRapida?: (codigo: string) => void }) {
   const fecha = t.fecha_compromiso?.slice(0, 10) ?? null;
   const vencida = !!fecha && fecha < hoyISO();
   return (
-    <Link to={`/trabajos/${t.codigo}`} className={`ficha ${t.prioridad === 'urgente' ? 'ficha-urgente' : t.prioridad === 'alta' ? 'ficha-alta' : ''}`}>
-      <div className="ficha-cabecera">
-        <span className="codigo">{t.codigo}</span>
-        <span className="botonera" style={{ gap: '.25rem' }}>
-          {t.confidencial && <span className="chip chip-gris">Confidencial</span>}
-          <Prioridad valor={t.prioridad} />
-        </span>
-      </div>
-      <div className="ficha-titulo">{t.titulo}</div>
-      <div className="tenue" style={{ fontSize: '.84rem' }}>{t.tipo_pieza ?? t.plantilla}{t.ticket_codigo ? ` · ${t.ticket_codigo}` : ''}</div>
-      {t.etapa_actual && t.etapa_orden && t.etapas_total > 0 && (
-        <MiniPasos actual={t.etapa_orden} total={t.etapas_total} etiqueta={t.etapa_actual} />
+    <div className={`ficha-envoltura ${t.prioridad === 'urgente' ? 'ficha-urgente' : t.prioridad === 'alta' ? 'ficha-alta' : ''}`}>
+      <Link to={`/trabajos/${t.codigo}`} className="ficha">
+        <div className="ficha-cabecera">
+          <span className="codigo">{t.codigo}</span>
+          <span className="botonera" style={{ gap: '.25rem' }}>
+            {t.confidencial && <span className="chip chip-gris">Confidencial</span>}
+            <Prioridad valor={t.prioridad} />
+          </span>
+        </div>
+        <div className="ficha-titulo">{t.titulo}</div>
+        <div className="tenue" style={{ fontSize: '.84rem' }}>{t.tipo_pieza ?? t.plantilla}{t.ticket_codigo ? ` · ${t.ticket_codigo}` : ''}</div>
+        {t.etapa_actual && t.etapa_orden && t.etapas_total > 0 && (
+          <MiniPasos actual={t.etapa_orden} total={t.etapas_total} etiqueta={t.etapa_actual} />
+        )}
+        <div className="ficha-pie">
+          <span title={[t.responsable, ...t.equipo].join(', ')}><Equipo nombres={[t.responsable, ...t.equipo]} /><span className={`corte ${t.equipo.length ? 'corte-equipo' : ''}`}>{nombresEquipo(t.responsable, t.equipo)}</span></span>
+          {fecha && <span className={`ficha-fecha ${vencida ? 'texto-alerta' : ''}`}><Icono nombre="calendario" tamano={14} />{verFecha(fecha)}</span>}
+        </div>
+      </Link>
+      {alVistaRapida && (
+        <button type="button" className="ficha-rapida" title="Vista rápida y acciones" aria-label={`Vista rápida de ${t.codigo}`}
+          onClick={() => alVistaRapida(t.codigo)}>
+          <Icono nombre="ojo" tamano={15} />
+        </button>
       )}
-      <div className="ficha-pie">
-        <span title={[t.responsable, ...t.equipo].join(', ')}><Equipo nombres={[t.responsable, ...t.equipo]} /><span className={`corte ${t.equipo.length ? 'corte-equipo' : ''}`}>{nombresEquipo(t.responsable, t.equipo)}</span></span>
-        {fecha && <span className={`ficha-fecha ${vencida ? 'texto-alerta' : ''}`}><Icono nombre="calendario" tamano={14} />{verFecha(fecha)}</span>}
-      </div>
-    </Link>
+    </div>
   );
 }
