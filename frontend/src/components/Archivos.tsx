@@ -290,7 +290,8 @@ export function ListaArchivos({ archivos, puedeDescargar, alQuitar }: {
   );
 }
 
-function Visor({ archivo, posicion, alAnterior, alSiguiente, puedeDescargar, alCerrar }: {
+/** Visor a pantalla completa de una imagen, video o audio. */
+export function Visor({ archivo, posicion, alAnterior, alSiguiente, puedeDescargar, alCerrar }: {
   archivo: ArchivoVista;
   posicion?: { actual: number; total: number };
   alAnterior?: () => void;

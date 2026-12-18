@@ -17,7 +17,8 @@
     "db:crear-admin": "npm run db:crear-admin -w backend --",
     "db:crear-usuario": "npm run db:crear-usuario -w backend --",
     "db:probar": "npm run probar -w database/herramientas",
-    "nas:probar": "npm run nas:probar -w backend"
+    "nas:probar": "npm run nas:probar -w backend",
+    "pruebas": "npm run pruebas -w backend --"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"

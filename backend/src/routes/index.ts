@@ -8,6 +8,7 @@ import { rutasTrabajos } from './trabajo.routes.js';
 import { rutasArchivos } from './archivo.routes.js';
 import { rutasActividades } from './actividad.routes.js';
 import { rutasAuditoria } from './auditoria.routes.js';
+import { rutasReportes } from './reporte.routes.js';
 import { rutasDelegaciones, rutasUsuarios } from './usuario.routes.js';
 
 export const rutasApi = Router();
@@ -31,3 +32,4 @@ rutasApi.use('/actividades', rutasActividades);
 rutasApi.use('/usuarios', rutasUsuarios);
 rutasApi.use('/delegaciones', rutasDelegaciones);
 rutasApi.use('/auditoria', rutasAuditoria);
+rutasApi.use('/reportes', rutasReportes);

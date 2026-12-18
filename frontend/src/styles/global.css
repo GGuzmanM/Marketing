@@ -1483,3 +1483,60 @@ fieldset.sin-marco { border: 0; margin: 0; padding: 0; min-width: 0; }
   .ficha-rapida { opacity: 1; }
   .panel-rapido { width: 100vw; }
 }
+
+/* ---- Resumen por persona ---- */
+.celda-numero { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tabla th.celda-numero { text-align: right; }
+.tabla-resumen th, .tabla-resumen td { padding-left: .45rem; padding-right: .45rem; }
+.tabla-resumen th { letter-spacing: .03em; }
+.tabla-resumen th:first-child, .tabla-resumen td:first-child { padding-left: 1rem; min-width: 10.5rem; }
+.tabla-resumen th:last-child, .tabla-resumen td:last-child { padding-right: 1rem; }
+.celda-fecha { white-space: nowrap; color: var(--tenue); font-variant-numeric: tabular-nums; }
+.resumen-nombre { font-weight: 600; color: var(--texto); text-align: left; }
+.fila-clic:hover .resumen-nombre { color: var(--primario); }
+.resumen-persona { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.resumen-seccion { scroll-margin-top: 1rem; }
+.resumen-seccion .tabla-envoltura { border-radius: var(--radio-chico); }
+.resumen-seccion .tabla { min-width: 34rem; }
+.resumen-enlace { display: inline-flex; align-items: baseline; gap: .5rem; flex-wrap: wrap; color: inherit; }
+.resumen-enlace:hover { text-decoration: none; color: var(--primario); }
+.resumen-fecha { display: inline-flex; align-items: center; gap: .45rem; font-size: .86rem; color: var(--tenue); }
+.resumen-fecha input { width: auto; }
+.resumen-tipos { list-style: none; margin: 0 0 .9rem; padding: 0; display: grid; gap: .45rem; }
+.resumen-tipos li { display: grid; grid-template-columns: minmax(9rem, 14rem) 1fr auto; align-items: center; gap: .75rem; font-size: .88rem; }
+.resumen-tipo-nombre { display: inline-flex; align-items: center; gap: .45rem; min-width: 0; }
+.resumen-tipo-valor { color: var(--tenue); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.resumen-tipo-valor strong { color: var(--texto); }
+@media (max-width: 640px) {
+  .resumen-tipos li { grid-template-columns: 1fr auto; }
+  .resumen-tipos .barra-horas { grid-column: 1 / -1; order: 3; }
+}
+
+/* ---- Vista de lo enviado (cajón del Resumen por persona) ---- */
+.envio-contexto { margin: .45rem 0 0; font-size: .84rem; font-weight: 600; color: var(--primario-fuerte); }
+.envio-portada {
+  display: block; width: 100%; padding: 0; overflow: hidden; cursor: zoom-in;
+  border: 1px solid var(--borde); border-radius: 12px; background: var(--superficie-2);
+}
+div.envio-portada { cursor: default; }
+.envio-portada img, .envio-portada video { display: block; width: 100%; max-height: 56vh; object-fit: contain; }
+.envio-ficha {
+  display: flex; flex-direction: column; align-items: center; gap: .6rem; padding: 1.6rem 1rem; text-align: center;
+  border: 1px dashed var(--borde-fuerte); border-radius: 12px; color: var(--tenue); background: var(--superficie-2);
+}
+.envio-ficha img { max-width: 100%; max-height: 40vh; border-radius: 8px; }
+.envio-pie { display: flex; justify-content: space-between; gap: .75rem; margin-top: .45rem; font-size: .82rem; color: var(--tenue); }
+.envio-pie .archivo-nombre { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto); }
+.envio-pie > span:last-child { flex: none; }
+.envio-tiras { display: flex; gap: .4rem; overflow-x: auto; margin-top: .6rem; padding: 2px 2px .2rem; }
+.envio-tira {
+  flex: none; width: 52px; height: 52px; padding: 0; overflow: hidden; cursor: pointer; display: grid; place-items: center;
+  border-radius: 8px; border: 2px solid transparent; background: var(--resalte); color: var(--tenue); font-size: .66rem; font-weight: 700;
+}
+.envio-tira img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.envio-tira.activa { border-color: var(--primario); }
+.envio-enlaces { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; }
+.envio-respuestas { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
+.envio-respuesta-cabecera { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .55rem; font-size: .88rem; }
+.envio-respuestas .texto-largo { margin: .35rem 0 0; font-size: .88rem; }
+.resumen-seccion .celda-acciones { width: 1%; }

@@ -104,6 +104,9 @@ export function PaletaComandos({ abierta, alCerrar }: { abierta: boolean; alCerr
         { id: 'flujos', titulo: 'Flujos de trabajo', subtitulo: 'Etapas y niveles de aprobación', grupo: 'Ir a', icono: 'flujo', palabras: 'plantillas etapas', ejecutar: ir('/flujos') },
       );
     }
+    if (puede('trabajo.ver', 'reporte.ver')) {
+      lista.push({ id: 'resumen', titulo: 'Resumen por persona', subtitulo: 'Trabajos, versiones, decisiones y horas de cada quien', grupo: 'Ir a', icono: 'grafica', palabras: 'reporte equipo carga horas aprobaciones versiones', ejecutar: ir('/resumen') });
+    }
     if (puede('catalogo.gestionar', 'trabajo.crear')) {
       lista.push({ id: 'catalogos', titulo: 'Catálogos', subtitulo: 'Áreas, sedes, piezas y canales', grupo: 'Ir a', icono: 'catalogos', palabras: 'listas areas sedes', ejecutar: ir('/catalogos') });
     }

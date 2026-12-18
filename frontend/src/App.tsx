@@ -25,6 +25,7 @@ const Aprobaciones = lazy(() => import('./pages/Aprobaciones').then(m => ({ defa
 const Flujos = lazy(() => import('./pages/Flujos').then(m => ({ default: m.Flujos })));
 const Almacenamiento = lazy(() => import('./pages/Almacenamiento').then(m => ({ default: m.Almacenamiento })));
 const Actividades = lazy(() => import('./pages/Actividades').then(m => ({ default: m.Actividades })));
+const Resumen = lazy(() => import('./pages/Resumen').then(m => ({ default: m.Resumen })));
 
 function PantallaCargando() {
   return (
@@ -64,6 +65,9 @@ export function App() {
               <Route path="/aprobaciones" element={<Aprobaciones />} />
               <Route path="/actividades" element={<Actividades />} />
               <Route path="/flujos" element={<Flujos />} />
+            </Route>
+            <Route element={<RutaProtegida permisos={['trabajo.ver', 'reporte.ver']} />}>
+              <Route path="/resumen" element={<Resumen />} />
             </Route>
             <Route element={<RutaProtegida permisos={['usuario.gestionar']} />}>
               <Route path="/usuarios" element={<Usuarios />} />

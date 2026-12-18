@@ -75,6 +75,7 @@ npm run db:crear-admin -- --usuario cguzman --nombres "Carlos" --apellidos "Guzm
 | `npm run db:crear-usuario` | Crea la cuenta de una persona del equipo, con su área y roles (`--usuario --nombres --apellidos --area --roles`) |
 | `npm run db:probar` | Prueba las reglas de la base (triggers, bloqueos) |
 | `npm run nas:probar` | Comprueba que el servidor puede escribir en la carpeta de archivos (la NAS) y explica qué falta si no puede |
+| `npm run pruebas` | Abre un ambiente de pruebas aparte en `http://localhost:3100`, con cuentas y datos ficticios (solicitudes, trabajos, archivos y actividades en todos los estados). Usa su propia base y carpeta en `datos_locales/pruebas`: no toca la base real ni la NAS. Las cuentas quedan en `datos_locales/pruebas/ACCESOS.txt`. Con `-- --reiniciar` borra lo de pruebas y lo carga de nuevo |
 
 ## Archivos en la NAS
 
