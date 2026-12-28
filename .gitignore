@@ -1,10 +1,32 @@
+# Dependencias y compilados
 node_modules/
 dist/
-datos_locales/
 coverage/
-*.log
+*.tsbuildinfo
+.vite/
+
+# Datos de esta PC: base local, archivos subidos, respaldos y ambiente de pruebas
+datos_locales/
+*.dump
+*.bak
 
 # Configuración con claves: nunca se sube
 .env
 .env.*
 !.env.example
+
+# Documentación interna: plan, manuales, capturas, Excel de pendientes (se guarda fuera del repositorio)
+docs/
+
+# Registros y temporales
+*.log
+*.tmp
+~$*
+
+# Archivos del sistema operativo y de los editores
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
+.claude/

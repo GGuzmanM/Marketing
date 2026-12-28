@@ -3,8 +3,9 @@
 Sistema propio del área de Marketing, desarrollado por el Área de TI. Reemplaza al sistema anterior
 (carpeta `marketing_systems`, que queda solo como referencia) y a Notion.
 
-El plan, los flujos y los requerimientos están en [docs/00_plan_y_requerimientos.md](docs/00_plan_y_requerimientos.md).
-El detalle de la base de datos está en [docs/03_diccionario_datos.md](docs/03_diccionario_datos.md).
+El plan, los flujos y los requerimientos están en `docs/00_plan_y_requerimientos.md`.
+El detalle de la base de datos está en `docs/03_diccionario_datos.md`.
+La carpeta `docs/` es documentación interna y no se sube al repositorio: la guarda el Área de TI.
 
 ## Organización (MVC)
 
@@ -35,7 +36,7 @@ Sistema Marketing/
 │   ├── 02_datos_iniciales.sql  Roles, permisos, catálogos y flujos
 │   ├── migraciones/         Cambios futuros, numerados (001_..., 002_...)
 │   └── herramientas/        Prueba de la base y generación del diccionario
-├── docs/                    Plan, diccionario, diagramas y generadores de documentos
+├── docs/                    Plan, diccionario, manuales y generadores (no se sube al repositorio)
 ├── Dockerfile, docker-compose.yml   Instalación en el equipo servidor
 └── .env.example             Modelo de configuración (sin claves)
 ```

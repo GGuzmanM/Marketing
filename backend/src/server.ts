@@ -5,6 +5,7 @@ import { crearApp } from './app.js';
 import { esperarTareas, limpiarSubidasAbandonadas } from './services/archivo.service.js';
 import * as Sesion from './models/sesion.model.js';
 import { logger } from './utils/logger.js';
+import { ipDeRed } from './utils/direccion.js';
 
 process.on('unhandledRejection', err => logger.error('Promesa rechazada sin capturar', { err }));
 process.on('uncaughtException', err => {
@@ -22,7 +23,13 @@ if (env.esProduccion && !env.redInterna.length) {
 }
 
 const servidor = crearApp().listen(env.puerto, () => {
-  logger.info('Sistema de Marketing iniciado', { url: `http://localhost:${env.puerto}`, entorno: env.entorno, base: db.tipo });
+  const ip = ipDeRed();
+  logger.info('Sistema de Marketing iniciado', {
+    url: `http://localhost:${env.puerto}`,
+    ...(ip ? { enLaRed: `http://${ip}:${env.puerto}` } : {}),
+    entorno: env.entorno,
+    base: db.tipo,
+  });
 });
 
 // Tareas periódicas: limpieza de subidas abandonadas, evidencias sueltas y sesiones vencidas

@@ -96,21 +96,6 @@ export function Almacenamiento() {
               {estado.codigoError && (<><dt>Código del error</dt><dd><code>{estado.codigoError}</code></dd></>)}
             </dl>
           </section>
-
-          <section className="tarjeta">
-            <h2>Cómo se conecta con la NAS</h2>
-            <p>
-              Nadie del equipo necesita la clave de la NAS: cada persona arrastra su archivo en el navegador y es el <strong>servidor</strong> quien
-              lo guarda. Por eso el usuario y la contraseña de la NAS se configuran una sola vez, en el Windows del equipo donde corre el sistema.
-            </p>
-            <ol className="pasos-nas">
-              <li>En el servidor, con la misma cuenta de Windows que ejecuta el sistema: si la carpeta de la NAS ya abre sin pedir clave, este paso no hace falta. Si la pide, guarde la credencial:
-                {' '}<code>cmdkey /add:{servidor ?? '192.168.0.100'} /user:USUARIO_DE_LA_NAS /pass</code>. Windows pide la contraseña y la guarda él; el sistema nunca la ve.</li>
-              <li>Compruebe que abre la carpeta desde el Explorador de Windows y que puede crear un archivo dentro.</li>
-              <li>En el archivo <code>.env</code> ponga <code>ARCHIVOS_DIR</code> con la carpeta de la NAS (por ejemplo <code>\\192.168.0.100\mktg\Sistema</code>) y reinicie el sistema.</li>
-              <li>Pulse <strong>Probar ahora</strong> en esta pantalla, o ejecute <code>npm run nas:probar</code> en la carpeta del sistema.</li>
-            </ol>
-          </section>
         </>
       )}
     </div>
